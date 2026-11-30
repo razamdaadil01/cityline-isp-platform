@@ -196,7 +196,7 @@ export default function NetworkHierarchy() {
 
       {/* Add Region modal */}
       {showAdd && (
-        <Modal title="Add Region" onClose={closeAdd} size="md">
+        <Modal isOpen title="Add Region" onClose={closeAdd} size="md">
           <div className="space-y-4">
             <div>
               <label className="block text-xs font-semibold text-gray-700 mb-1">Name <span className="text-red-500">*</span></label>

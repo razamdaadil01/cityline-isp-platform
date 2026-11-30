@@ -257,7 +257,7 @@ export default function NetworkHierarchyRegion() {
 
       {/* Add Site Group modal */}
       {showAddSG && (
-        <Modal title="Add Site Group" onClose={closeAddSG} size="sm">
+        <Modal isOpen title="Add Site Group" onClose={closeAddSG} size="sm">
           <div className="space-y-4">
             <div>
               <label className="block text-xs font-semibold text-gray-700 mb-1">Name <span className="text-red-500">*</span></label>
@@ -302,7 +302,7 @@ export default function NetworkHierarchyRegion() {
 
       {/* Add Site modal */}
       {showAddSite && (
-        <Modal title="Add Site" onClose={closeAddSite} size="sm">
+        <Modal isOpen title="Add Site" onClose={closeAddSite} size="sm">
           <div className="space-y-4">
             <div>
               <label className="block text-xs font-semibold text-gray-700 mb-1">Name <span className="text-red-500">*</span></label>

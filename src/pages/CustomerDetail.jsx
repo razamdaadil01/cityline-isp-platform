@@ -2414,7 +2414,7 @@ function FinanceTab({ customer }) {
 
       {/* Deposit — Record modal */}
       {depRecordOpen && (
-        <Modal title="Record Security Deposit" onClose={() => setDepRecordOpen(false)}>
+        <Modal isOpen title="Record Security Deposit" onClose={() => setDepRecordOpen(false)}>
           <div className="space-y-4">
             <FormField label="Amount (₹)" required>
               <Input type="number" placeholder="e.g. 1000" value={depRecordForm.amount} onChange={e => setDepRecordForm(f => ({ ...f, amount: e.target.value }))} />
@@ -2448,7 +2448,7 @@ function FinanceTab({ customer }) {
 
       {/* Deposit — Refund modal */}
       {depRefundOpen && deposit && (
-        <Modal title="Refund Security Deposit" onClose={() => setDepRefundOpen(false)}>
+        <Modal isOpen title="Refund Security Deposit" onClose={() => setDepRefundOpen(false)}>
           <div className="space-y-4">
             <p className="text-xs text-gray-500">Held amount: <span className="font-semibold text-gray-700">₹{(deposit.status === 'Held' ? deposit.amount : deposit.amount - deposit.refundedAmount - deposit.adjustedAmount).toLocaleString('en-IN')}</span></p>
             <FormField label="Refund Amount (₹)" required>
@@ -2480,7 +2480,7 @@ function FinanceTab({ customer }) {
 
       {/* Deposit — Adjust Against Dues modal */}
       {depAdjustOpen && deposit && (
-        <Modal title="Adjust Deposit Against Dues" onClose={() => setDepAdjustOpen(false)}>
+        <Modal isOpen title="Adjust Deposit Against Dues" onClose={() => setDepAdjustOpen(false)}>
           <div className="space-y-4">
             <div className="grid grid-cols-2 gap-3 p-3 bg-gray-50 rounded-lg text-sm">
               <div>
@@ -2525,7 +2525,7 @@ function FinanceTab({ customer }) {
 
       {/* Credit Note Modal */}
       {creditModal && (
-        <Modal title="Add Credit Note" onClose={() => setCreditModal(null)}>
+        <Modal isOpen title="Add Credit Note" onClose={() => setCreditModal(null)}>
           <div className="space-y-4">
             <p className="text-xs text-gray-500">Invoice: <span className="font-mono font-semibold text-gray-700">{creditModal}</span></p>
             <FormField label="Credit Amount (₹)">
@@ -2554,7 +2554,7 @@ function FinanceTab({ customer }) {
 
       {/* Refund Modal */}
       {refundModal && (
-        <Modal title="Process Refund" onClose={() => setRefundModal(null)}>
+        <Modal isOpen title="Process Refund" onClose={() => setRefundModal(null)}>
           <div className="space-y-4">
             <p className="text-xs text-gray-500">Invoice: <span className="font-mono font-semibold text-gray-700">{refundModal}</span></p>
             <FormField label="Refund Amount (₹)">
