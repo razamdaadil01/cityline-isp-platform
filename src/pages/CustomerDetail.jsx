@@ -1162,7 +1162,7 @@ function ProfileTab({ customer: initCustomer, notes, setNotes, onSendSms }) {
               onClick={() => { setDndDraftReason(''); setDndModalOpen(true) }}
               className={`shrink-0 relative w-10 h-5 rounded-full transition-colors duration-200 focus:outline-none focus:ring-2 focus:ring-offset-1 ${cust.dnd?.enabled ? 'bg-red-500 focus:ring-red-400' : 'bg-gray-200 focus:ring-brand-blue'}`}
             >
-              <span className={`absolute top-0.5 w-4 h-4 bg-white rounded-full shadow transition-transform duration-200 ${cust.dnd?.enabled ? 'translate-x-5' : 'translate-x-0.5'}`} />
+              <span className={`absolute top-0.5 left-0.5 w-4 h-4 bg-white rounded-full shadow transition-transform duration-200 ${cust.dnd?.enabled ? 'translate-x-5' : 'translate-x-0'}`} />
             </button>
           </div>
         </Card>
