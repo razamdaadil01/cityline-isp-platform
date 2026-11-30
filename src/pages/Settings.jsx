@@ -186,6 +186,16 @@ function GeneralTab() {
   const [form, setForm] = useState(getGeneralSettings)
   const [open, setOpen] = useState({ company: true, billing: false, support: false, outage: false, pop: false, inventory: false, notifications: false })
   const [toast, setToast] = useState('')
+  const [gracePeriod, setGracePeriod] = useState(() => getBillingSettings().gracePeriodDays)
+  const [graceToast, setGraceToast] = useState(false)
+
+  useEffect(() => subscribeBillingSettings(s => setGracePeriod(s.gracePeriodDays)), [])
+
+  function handleSaveGracePeriod() {
+    saveBillingSettings({ gracePeriodDays: Number(gracePeriod) })
+    setGraceToast(true)
+    setTimeout(() => setGraceToast(false), 2500)
+  }
 
   const _firstEntityId = () => {
     const entities = getActiveCompanyEntities()
@@ -321,6 +331,9 @@ function GeneralTab() {
                 <FormField label="Activation / Installation Fee (₹)">
                   <Input type="number" min="0" value={form.activationFee ?? 0} onChange={e => setField('activationFee', Number(e.target.value))} />
                 </FormField>
+                <FormField label="Grace Period (days)" hint="Days after expiry / due date before the connection is suspended.">
+                  <Input type="number" min="0" max="30" value={gracePeriod} onChange={e => setGracePeriod(e.target.value)} />
+                </FormField>
               </div>
               <FormField label="Invoice Footer Note">
                 <Textarea rows={2} value={form.invoiceFooterNote} onChange={e => setField('invoiceFooterNote', e.target.value)} />
@@ -340,6 +353,9 @@ function GeneralTab() {
                     <Toggle checked={form[key]} onChange={v => setField(key, v)} />
                   </div>
                 ))}
+              </div>
+              <div className="pt-2 flex justify-end">
+                <Button size="sm" icon={<Save size={14} />} onClick={handleSaveGracePeriod}>Save Billing Settings</Button>
               </div>
             </div>
           </div>
@@ -565,32 +581,18 @@ function GeneralTab() {
           {toast}
         </div>
       )}
-    </div>
-  )
-}
-
-function BillingTab() {
-  const [billingSettings, setBillingSettings] = useState(() => getBillingSettings())
-  const [gracePeriod, setGracePeriod] = useState(() => getBillingSettings().gracePeriodDays)
-  const [graceToast, setGraceToast] = useState(false)
-
-  useEffect(() => {
-    return subscribeBillingSettings(s => { setBillingSettings(s); setGracePeriod(s.gracePeriodDays) })
-  }, [])
-
-  function handleSaveBillingSettings() {
-    saveBillingSettings({ gracePeriodDays: Number(gracePeriod) })
-    setGraceToast(true)
-    setTimeout(() => setGraceToast(false), 2500)
-  }
-
-  return (
-    <div className="space-y-5">
       {graceToast && (
         <div className="fixed bottom-6 right-6 z-50 flex items-center gap-2 bg-emerald-600 text-white text-sm font-medium px-4 py-2.5 rounded-xl shadow-lg">
           <Check size={15} /> Billing settings saved
         </div>
       )}
+    </div>
+  )
+}
+
+function BillingTab() {
+  return (
+    <div className="space-y-5">
       <h2 className="text-base font-semibold text-gray-900 pb-4 border-b border-surface-border">Billing Configuration</h2>
       <div className="grid grid-cols-2 gap-4">
         {/* Invoice numbering moved to Company/Entity level — see
@@ -617,18 +619,6 @@ function BillingTab() {
             <option value="stripe">Stripe</option>
           </Select>
         </FormField>
-        <FormField
-          label="Grace Period (days)"
-          hint="Days after expiry / due date before the connection is suspended."
-        >
-          <Input
-            type="number"
-            min="0"
-            max="30"
-            value={gracePeriod}
-            onChange={e => setGracePeriod(e.target.value)}
-          />
-        </FormField>
       </div>
       <FormField label="Invoice Footer Note">
         <Textarea rows={2} defaultValue="Thank you for choosing Cityline Networks. For support, call 022-4567-8900." />
@@ -648,10 +638,6 @@ function BillingTab() {
             <Toggle checked={item.checked} onChange={() => {}} />
           </div>
         ))}
-      </div>
-      <div className="pt-4 border-t border-surface-border flex justify-end gap-3">
-        <Button variant="secondary" size="sm">Cancel</Button>
-        <Button size="sm" icon={<Save size={14} />} onClick={handleSaveBillingSettings}>Save Changes</Button>
       </div>
     </div>
   )
