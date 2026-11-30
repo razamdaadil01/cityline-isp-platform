@@ -9,6 +9,7 @@ import {
   PackageSearch, Receipt, Lock, UserX, Upload,
   ClipboardList, Users, CheckCircle2, CreditCard, Send, BookOpen,
   Landmark, ArrowDownLeft, ArrowRightLeft, BellOff,
+  CalendarClock, CreditCard as CreditCardIcon,
 } from 'lucide-react'
 import Badge from '../components/ui/Badge'
 import Button from '../components/ui/Button'
@@ -20,6 +21,7 @@ import { exportCsv } from '../utils/csvExport'
 import { computeExpiry, getCustomerSubscription, computeGst } from '../utils/customerUtils'
 import { getPPPoEId, getAppPassword, getCustomerType } from '../data/customerTypes'
 import { logAudit, getAuditLogsByCustomer, subscribeAuditLogs } from '../data/auditLogStore'
+import { getBillingSettings, subscribeBillingSettings } from '../data/billingSettingsStore'
 import {
   getDeposit, getDepositHeldAmount, subscribeDeposits, recordDeposit,
   refundDeposit, adjustDeposit, DEPOSIT_MODES,
@@ -200,6 +202,9 @@ function makeCustomerFromBase(id) {
       documents: base.kyc?.documents ?? {},
     },
     dnd: base.dnd ?? null,
+    billingType: base.billingType ?? 'Prepaid',
+    advanceMonths: base.advanceMonths ?? null,
+    advancePaidUntil: base.advancePaidUntil ?? null,
     notes: base.notes ?? '',
     notesArray: base.notesArray ?? [],
     selectedPackage: base.selectedPackage ?? null,
@@ -1288,6 +1293,86 @@ const EMPTY_SVC_FORM = { serviceType: 'Broadband', packageLabel: '', amount: '',
 
 function PackagesTab({ customer }) {
   const [view, setView] = useState('table')
+  const [billingSettings, setBillingSettings] = useState(() => getBillingSettings())
+  const [billingTypeModalOpen, setBillingTypeModalOpen] = useState(false)
+  const [billingTypeDraft, setBillingTypeDraft] = useState({
+    type: customer.billingType ?? 'Prepaid',
+    effectiveDate: new Date().toISOString().slice(0, 10),
+    reason: '',
+  })
+  const [billingTypeToast, setBillingTypeToast] = useState(null)
+  const [localBillingType, setLocalBillingType] = useState(customer.billingType ?? 'Prepaid')
+  const [localAdvanceMonths, setLocalAdvanceMonths] = useState(customer.advanceMonths ?? null)
+  const [localAdvancePaidUntil, setLocalAdvancePaidUntil] = useState(customer.advancePaidUntil ?? null)
+
+  useEffect(() => subscribeBillingSettings(setBillingSettings), [])
+
+  function handleSaveBillingType() {
+    if (!billingTypeDraft.reason.trim()) return
+    const patch = {
+      billingType: billingTypeDraft.type,
+      advanceMonths: billingTypeDraft.type === 'Advance' ? (localAdvanceMonths ?? 6) : null,
+      advancePaidUntil: billingTypeDraft.type === 'Advance' ? (localAdvancePaidUntil ?? null) : null,
+    }
+    updateCustomer(customer.id, patch)
+    setLocalBillingType(billingTypeDraft.type)
+    if (billingTypeDraft.type === 'Advance') {
+      setLocalAdvanceMonths(patch.advanceMonths)
+    } else {
+      setLocalAdvanceMonths(null)
+      setLocalAdvancePaidUntil(null)
+    }
+    logAudit({
+      module: 'Customers', action: 'Edit',
+      details: `Billing type changed to ${billingTypeDraft.type} for customer ${customer.id} — effective ${billingTypeDraft.effectiveDate} — reason: ${billingTypeDraft.reason.trim()}`,
+      customerId: customer.id,
+    })
+    setBillingTypeModalOpen(false)
+    setBillingTypeToast(`Billing type updated to ${billingTypeDraft.type}.`)
+    setTimeout(() => setBillingTypeToast(null), 3000)
+  }
+
+  // ── Grace period / suspend-on computation ──────────────────────────────────
+  const graceDays = billingSettings.gracePeriodDays ?? 2
+  const today = new Date().toISOString().slice(0, 10)
+
+  function addDays(dateStr, n) {
+    const d = new Date(dateStr)
+    d.setDate(d.getDate() + n)
+    return d.toISOString().slice(0, 10)
+  }
+
+  function daysBetween(a, b) {
+    return Math.round((new Date(b) - new Date(a)) / 86400000)
+  }
+
+  let billingRefDate = null   // expiry / due date depending on type
+  let suspendsOn = null
+  let graceStatus = null      // null | 'in-grace' | 'past-grace'
+
+  if (localBillingType === 'Prepaid' || localBillingType === 'Postpaid') {
+    billingRefDate = customer.expiry ?? null
+    if (billingRefDate) {
+      suspendsOn = addDays(billingRefDate, graceDays)
+      if (today > billingRefDate && today <= suspendsOn) graceStatus = 'in-grace'
+      else if (today > suspendsOn) graceStatus = 'past-grace'
+    }
+  } else if (localBillingType === 'Advance') {
+    billingRefDate = localAdvancePaidUntil ?? customer.advancePaidUntil ?? null
+    if (billingRefDate) {
+      suspendsOn = addDays(billingRefDate, graceDays)
+      if (today > billingRefDate && today <= suspendsOn) graceStatus = 'in-grace'
+      else if (today > suspendsOn) graceStatus = 'past-grace'
+    }
+  }
+
+  // ── Billing type badge colour ──────────────────────────────────────────────
+  const billingTypeBadge = {
+    Prepaid:  'bg-blue-100 text-blue-700',
+    Postpaid: 'bg-purple-100 text-purple-700',
+    Advance:  'bg-amber-100 text-amber-700',
+  }[localBillingType] ?? 'bg-gray-100 text-gray-700'
+
   // customer.packages is null until handleAddService() persists a real per-customer list.
   // Pre-activation info (selectedPackage/bandwidthPackage) is shown in a separate
   // section below for converted leads awaiting activation.
@@ -1406,6 +1491,11 @@ function PackagesTab({ customer }) {
           <CheckCircle size={15} /> Service added successfully
         </div>
       )}
+      {billingTypeToast && (
+        <div className="fixed bottom-6 right-6 z-50 flex items-center gap-2 bg-emerald-600 text-white text-sm font-medium px-4 py-2.5 rounded-xl shadow-lg">
+          <CheckCircle size={15} /> {billingTypeToast}
+        </div>
+      )}
 
       {/* Pre-activation package info (converted customers awaiting activation) */}
       {packages.length === 0 && (customer.selectedPackage || customer.bandwidthPackage) && (
@@ -1434,6 +1524,57 @@ function PackagesTab({ customer }) {
           </div>
         </Card>
       )}
+
+      {/* ── Billing Card ── */}
+      <Card>
+        <div className="flex items-center justify-between mb-3">
+          <div className="flex items-center gap-2">
+            <CreditCardIcon size={15} className="text-gray-500" />
+            <span className="text-sm font-semibold text-gray-800">Billing</span>
+            <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold ${billingTypeBadge}`}>{localBillingType}</span>
+          </div>
+          <Button size="sm" variant="secondary" onClick={() => { setBillingTypeDraft({ type: localBillingType, effectiveDate: new Date().toISOString().slice(0, 10), reason: '' }); setBillingTypeModalOpen(true) }}>
+            Change billing type
+          </Button>
+        </div>
+        <div className="grid grid-cols-2 gap-x-6 gap-y-1.5 text-sm">
+          <div className="text-gray-500">Billing cycle</div>
+          <div className="text-gray-800 font-medium">{customer.payment?.billingCycle ?? '—'}</div>
+          {localBillingType === 'Advance' ? (
+            <>
+              <div className="text-gray-500">Advance months</div>
+              <div className="text-gray-800 font-medium">{localAdvanceMonths ?? '—'} months</div>
+              <div className="text-gray-500">Paid until</div>
+              <div className="text-gray-800 font-medium">{localAdvancePaidUntil ?? '—'}</div>
+            </>
+          ) : (
+            <>
+              <div className="text-gray-500">{localBillingType === 'Postpaid' ? 'Invoice due' : 'Plan expires'}</div>
+              <div className="text-gray-800 font-medium">{customer.expiry ?? '—'}</div>
+            </>
+          )}
+          <div className="text-gray-500">Grace period</div>
+          <div className="text-gray-800 font-medium">{graceDays} day{graceDays !== 1 ? 's' : ''}</div>
+          {suspendsOn && (
+            <>
+              <div className="text-gray-500">Suspends on</div>
+              <div className="text-gray-800 font-medium">{suspendsOn}</div>
+            </>
+          )}
+        </div>
+        {graceStatus === 'in-grace' && billingRefDate && suspendsOn && (
+          <div className="mt-3 flex items-center gap-2 text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+            <CalendarClock size={13} className="shrink-0" />
+            In grace period — {daysBetween(today, suspendsOn)} day{daysBetween(today, suspendsOn) !== 1 ? 's' : ''} left before suspension.
+          </div>
+        )}
+        {graceStatus === 'past-grace' && (
+          <div className="mt-3 flex items-center gap-2 text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
+            <CalendarClock size={13} className="shrink-0" />
+            Grace period over — connection may be suspended.
+          </div>
+        )}
+      </Card>
 
       {/* Toolbar */}
       <div className="flex justify-between items-center">
@@ -1812,6 +1953,64 @@ function PackagesTab({ customer }) {
               onChange={e => sf('notes', e.target.value)}
               rows={3}
               placeholder="Optional notes…"
+              className="w-full text-sm border border-surface-border rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-brand-blue/30 resize-none"
+            />
+          </div>
+        </div>
+      </Modal>
+
+      {/* ── Change Billing Type Modal ── */}
+      <Modal
+        isOpen={billingTypeModalOpen}
+        onClose={() => setBillingTypeModalOpen(false)}
+        title="Change Billing Type"
+        size="sm"
+        footer={<>
+          <Button variant="secondary" size="sm" onClick={() => setBillingTypeModalOpen(false)}>Cancel</Button>
+          <Button size="sm" onClick={handleSaveBillingType} disabled={!billingTypeDraft.reason.trim()}>Save</Button>
+        </>}
+      >
+        <div className="space-y-4">
+          <div>
+            <label className="block text-xs font-medium text-gray-600 mb-1">Billing Type <span className="text-red-500">*</span></label>
+            <select
+              value={billingTypeDraft.type}
+              onChange={e => setBillingTypeDraft(d => ({ ...d, type: e.target.value }))}
+              className="w-full text-sm border border-surface-border rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-brand-blue/30 bg-white"
+            >
+              <option value="Prepaid">Prepaid</option>
+              <option value="Postpaid">Postpaid</option>
+              <option value="Advance">Advance</option>
+            </select>
+          </div>
+          {billingTypeDraft.type === 'Advance' && (
+            <div>
+              <label className="block text-xs font-medium text-gray-600 mb-1">Advance Months</label>
+              <select
+                value={localAdvanceMonths ?? 6}
+                onChange={e => setLocalAdvanceMonths(Number(e.target.value))}
+                className="w-full text-sm border border-surface-border rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-brand-blue/30 bg-white"
+              >
+                {[3, 6, 12].map(m => <option key={m} value={m}>{m} months</option>)}
+              </select>
+            </div>
+          )}
+          <div>
+            <label className="block text-xs font-medium text-gray-600 mb-1">Effective Date</label>
+            <input
+              type="date"
+              value={billingTypeDraft.effectiveDate}
+              onChange={e => setBillingTypeDraft(d => ({ ...d, effectiveDate: e.target.value }))}
+              className="w-full text-sm border border-surface-border rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-brand-blue/30"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-gray-600 mb-1">Reason <span className="text-red-500">*</span></label>
+            <textarea
+              value={billingTypeDraft.reason}
+              onChange={e => setBillingTypeDraft(d => ({ ...d, reason: e.target.value }))}
+              rows={3}
+              placeholder="Reason for billing type change…"
               className="w-full text-sm border border-surface-border rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-brand-blue/30 resize-none"
             />
           </div>
@@ -4862,6 +5061,15 @@ export default function CustomerDetail() {
                 {customer.dnd?.enabled && (
                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold bg-red-100 text-red-700 border border-red-200">
                     <BellOff size={10} />DND
+                  </span>
+                )}
+                {customer.billingType && customer.billingType !== 'Prepaid' && (
+                  <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold border ${
+                    customer.billingType === 'Postpaid'
+                      ? 'bg-purple-100 text-purple-700 border-purple-200'
+                      : 'bg-amber-100 text-amber-700 border-amber-200'
+                  }`}>
+                    <CreditCardIcon size={10} />{customer.billingType}
                   </span>
                 )}
                 <span className={`flex items-center gap-1 text-xs font-medium ${customer.online ? 'text-emerald-600' : 'text-gray-400'}`}>

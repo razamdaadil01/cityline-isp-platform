@@ -30,6 +30,7 @@ const CUSTOMER_TABLE_COLUMNS = [
   { key: 'plan',         label: 'Plan',          visible: true, defaultVisible: true },
   { key: 'status',       label: 'Status',        visible: true, defaultVisible: true },
   { key: 'connection',   label: 'Connection',    visible: true, defaultVisible: true },
+  { key: 'billingType',  label: 'Billing Type',  visible: false, defaultVisible: false },
   { key: 'actions',      label: 'Actions',       visible: true, defaultVisible: true },
 ]
 
@@ -163,7 +164,8 @@ export default function Customers() {
   const [filterExpTo,     setFilterExpTo]     = useState('')
   const [filterDueFrom,   setFilterDueFrom]   = useState('')
   const [filterDueTo,     setFilterDueTo]     = useState('')
-  const [filterDnd,       setFilterDnd]       = useState('')
+  const [filterDnd,         setFilterDnd]         = useState('')
+  const [filterBillingType, setFilterBillingType] = useState('')
   const [bulkSmsOpen,     setBulkSmsOpen]     = useState(false)
   const [bulkSmsMessage,  setBulkSmsMessage]  = useState('')
 
@@ -172,7 +174,7 @@ export default function Customers() {
     service: '', zone: '', area: '', network: '', locality: '', branch: '',
     sales: '', engineer: '', partner: '', custType: '', pipeline: '',
     online: '', plan: '', regFrom: '', regTo: '', expFrom: '', expTo: '',
-    dueFrom: '', dueTo: '', dnd: '',
+    dueFrom: '', dueTo: '', dnd: '', billingType: '',
   }
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [draft,      setDraft]      = useState(EMPTY_DRAFT)
@@ -185,6 +187,7 @@ export default function Customers() {
       pipeline: filterPipeline, online: filterOnline, plan: filterPlan,
       regFrom: filterRegFrom, regTo: filterRegTo, expFrom: filterExpFrom,
       expTo: filterExpTo, dueFrom: filterDueFrom, dueTo: filterDueTo, dnd: filterDnd,
+      billingType: filterBillingType,
     })
     setDrawerOpen(true)
   }
@@ -200,6 +203,7 @@ export default function Customers() {
     setFilterRegTo(draft.regTo);       setFilterExpFrom(draft.expFrom);
     setFilterExpTo(draft.expTo);       setFilterDueFrom(draft.dueFrom);
     setFilterDueTo(draft.dueTo);       setFilterDnd(draft.dnd);
+    setFilterBillingType(draft.billingType);
     setPage(1)
     setDrawerOpen(false)
   }
@@ -224,10 +228,11 @@ export default function Customers() {
       if (filterPipeline && filterPipeline === 'Enterprise'  && !c.id.startsWith('ENT')) return false
       if (filterDnd === 'DND On'  && !c.dnd?.enabled) return false
       if (filterDnd === 'DND Off' && c.dnd?.enabled)  return false
+      if (filterBillingType && (c.billingType ?? 'Prepaid') !== filterBillingType) return false
       return true
     })
   }, [customers, search, statusTab, filterService, filterZone, filterArea, filterNetwork,
-      filterPlan, filterExpFrom, filterExpTo, filterPipeline, filterDnd])
+      filterPlan, filterExpFrom, filterExpTo, filterPipeline, filterDnd, filterBillingType])
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE))
   const paginated  = filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE)
@@ -257,7 +262,7 @@ export default function Customers() {
     setFilterPartner(''); setFilterCustType(''); setFilterPipeline(''); setFilterOnline('')
     setFilterPlan(''); setFilterRegFrom(''); setFilterRegTo('')
     setFilterExpFrom(''); setFilterExpTo(''); setFilterDueFrom(''); setFilterDueTo('')
-    setFilterDnd('')
+    setFilterDnd(''); setFilterBillingType('')
     setPage(1)
   }
 
@@ -266,7 +271,7 @@ export default function Customers() {
     filterLocality, filterBranch, filterSales, filterEngineer, filterPartner,
     filterCustType, filterPipeline, filterOnline, filterPlan,
     filterRegFrom, filterRegTo, filterExpFrom, filterExpTo, filterDueFrom, filterDueTo,
-    filterDnd,
+    filterDnd, filterBillingType,
   ].filter(Boolean).length
 
   const statusCounts = useMemo(() => {
@@ -567,6 +572,19 @@ export default function Customers() {
             </div>
 
             <div>
+              <label className="block text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">Billing Type</label>
+              <div className="flex gap-4">
+                {['', 'Prepaid', 'Postpaid', 'Advance'].map(v => (
+                  <label key={v} className="flex items-center gap-1.5 cursor-pointer">
+                    <input type="radio" name="draft-billingType" value={v} checked={draft.billingType === v}
+                      onChange={() => d('billingType', v)} className="accent-purple-600" />
+                    <span className="text-sm text-gray-700">{v || 'All'}</span>
+                  </label>
+                ))}
+              </div>
+            </div>
+
+            <div>
               <label className="block text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">Package Name</label>
               <div className="relative">
                 <select value={draft.plan} onChange={e => d('plan', e.target.value)}
@@ -623,6 +641,7 @@ export default function Customers() {
                 <th className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wide whitespace-nowrap min-w-[100px]">Expiry</th>
                 {visibleCols.has('status') && <th className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wide min-w-[100px]">Status</th>}
                 {visibleCols.has('connection') && <th className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wide whitespace-nowrap min-w-[130px]">Connection</th>}
+                {visibleCols.has('billingType') && <th className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wide whitespace-nowrap min-w-[110px]">Billing Type</th>}
                 {visibleCols.has('actions') && <th className="px-4 py-3 w-12 text-center text-xs font-semibold text-gray-500 uppercase tracking-wide">Actions</th>}
               </tr>
             </thead>
@@ -694,6 +713,9 @@ export default function Customers() {
                     )}
                     {visibleCols.has('connection') && (
                       <td className="px-4 py-3 text-gray-600 text-xs font-mono whitespace-nowrap">{c.network ?? '—'}</td>
+                    )}
+                    {visibleCols.has('billingType') && (
+                      <td className="px-4 py-3 text-gray-700 text-xs whitespace-nowrap">{c.billingType ?? 'Prepaid'}</td>
                     )}
                     {visibleCols.has('actions') && (
                       <td className="px-4 py-3 w-12 text-center" onClick={e => e.stopPropagation()}>
