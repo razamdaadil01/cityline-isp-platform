@@ -165,6 +165,7 @@ export function renewSubscription(customerId, {
     module: 'Customers',
     action: 'Edit',
     details: `Subscription renewed for ${customerId}: ${billingPeriod} (Invoice ${invoice.no})`,
+    customerId,
   })
 
   return { invoice, newExpiry, hasUnpaid }
@@ -274,6 +275,7 @@ export function changePlan(customerId, { newPackageId, tenureDays } = {}) {
     module: 'Customers',
     action: 'Edit',
     details: `Plan changed for ${customerId}: ${sub.packageName} → ${newPlan.name}. Credit given: ₹${unusedValue}. Invoice ${invoice.no}.`,
+    customerId,
   })
 
   return { invoice, newExpiry, unusedValue, creditApplied: invoice.creditApplied || 0 }

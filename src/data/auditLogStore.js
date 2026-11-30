@@ -58,13 +58,62 @@ const SEED = Array.from({ length: 120 }, (_, i) => {
   }
 }).sort((a, b) => b.timestamp.localeCompare(a.timestamp))
 
-let _logs = [...SEED]
-let _nextSeq = _logs.length + 1
+// ── Per-customer seed entries — realistic history for key seeded customers ──
+const CUSTOMER_SEED = [
+  // RES-2026-0001 Rajan Mehta
+  { id: 'LOG-00121', timestamp: '2026-06-10 10:00:00', user: 'admin@cityline.in',   action: 'Create', module: 'Customers',     details: 'Customer account created for Rajan Mehta (RES-2026-0001)',                    ip: '192.168.1.10', device: 'Chrome / Windows', customerId: 'RES-2026-0001' },
+  { id: 'LOG-00122', timestamp: '2026-06-10 11:05:00', user: 'admin@cityline.in',   action: 'Edit',   module: 'Customers',     details: 'KYC documents submitted and approved for RES-2026-0001',                     ip: '192.168.1.10', device: 'Chrome / Windows', customerId: 'RES-2026-0001' },
+  { id: 'LOG-00123', timestamp: '2026-07-05 09:30:00', user: 'billing@cityline.in', action: 'Edit',   module: 'Customers',     details: 'Payment of ₹999 recorded via UPI for customer RES-2026-0001 — settled INV-2026-0501', ip: '10.0.0.5', device: 'Chrome / Windows', customerId: 'RES-2026-0001' },
+  { id: 'LOG-00124', timestamp: '2026-08-15 14:20:00', user: 'admin@cityline.in',   action: 'Edit',   module: 'Customers',     details: 'Plan changed for RES-2026-0001 from FTTH 100Mbps to FTTH 200Mbps',              ip: '192.168.1.10', device: 'Chrome / Windows', customerId: 'RES-2026-0001' },
+  { id: 'LOG-00125', timestamp: '2026-09-05 10:00:00', user: 'billing@cityline.in', action: 'Edit',   module: 'Customers',     details: 'Payment of ₹1,499 recorded via NEFT for customer RES-2026-0001',               ip: '10.0.0.5', device: 'Edge / Windows', customerId: 'RES-2026-0001' },
+  { id: 'LOG-00126', timestamp: '2026-10-12 11:45:00', user: 'support@cityline.in', action: 'Create', module: 'Support',       details: 'Ticket TKT-2026-1032 raised for RES-2026-0001 — intermittent connection drops', ip: '103.25.44.81', device: 'Chrome / Windows', customerId: 'RES-2026-0001' },
+  { id: 'LOG-00127', timestamp: '2026-10-14 15:00:00', user: 'support@cityline.in', action: 'Edit',   module: 'Support',       details: 'Ticket TKT-2026-1032 resolved for RES-2026-0001 — technician visit completed', ip: '103.25.44.81', device: 'Chrome / Windows', customerId: 'RES-2026-0001' },
+  { id: 'LOG-00128', timestamp: '2026-11-05 09:30:00', user: 'billing@cityline.in', action: 'Edit',   module: 'Customers',     details: 'Payment of ₹1,499 recorded via UPI for customer RES-2026-0001',                ip: '10.0.0.5', device: 'Chrome / Windows', customerId: 'RES-2026-0001' },
+  // RES-2026-0002 Priya Sharma
+  { id: 'LOG-00129', timestamp: '2026-07-15 10:00:00', user: 'admin@cityline.in',   action: 'Create', module: 'Customers',     details: 'Customer account created for Priya Sharma (RES-2026-0002)',                    ip: '192.168.1.10', device: 'Chrome / Windows', customerId: 'RES-2026-0002' },
+  { id: 'LOG-00130', timestamp: '2026-07-15 10:30:00', user: 'admin@cityline.in',   action: 'Edit',   module: 'Customers',     details: 'CAF form submitted for verification — RES-2026-0002',                          ip: '192.168.1.10', device: 'Chrome / Windows', customerId: 'RES-2026-0002' },
+  { id: 'LOG-00131', timestamp: '2026-08-01 14:00:00', user: 'billing@cityline.in', action: 'Edit',   module: 'Customers',     details: 'Payment of ₹649 recorded via Cash for customer RES-2026-0002',                ip: '10.0.0.5', device: 'Edge / Windows', customerId: 'RES-2026-0002' },
+  { id: 'LOG-00132', timestamp: '2026-09-01 11:30:00', user: 'billing@cityline.in', action: 'Edit',   module: 'Customers',     details: 'Payment of ₹649 recorded via NEFT for customer RES-2026-0002',                ip: '10.0.0.5', device: 'Edge / Windows', customerId: 'RES-2026-0002' },
+  { id: 'LOG-00133', timestamp: '2026-10-05 16:00:00', user: 'support@cityline.in', action: 'Edit',   module: 'Customers',     details: 'SMS sent to RES-2026-0002: plan renewal reminder',                             ip: '103.25.44.81', device: 'Chrome / Windows', customerId: 'RES-2026-0002' },
+  { id: 'LOG-00134', timestamp: '2026-11-01 09:15:00', user: 'billing@cityline.in', action: 'Edit',   module: 'Customers',     details: 'Payment of ₹649 recorded via UPI for customer RES-2026-0002',                 ip: '10.0.0.5', device: 'Chrome / Windows', customerId: 'RES-2026-0002' },
+  // RES-2026-0003 Suresh Kumar
+  { id: 'LOG-00135', timestamp: '2026-03-10 10:00:00', user: 'admin@cityline.in',   action: 'Create', module: 'Customers',     details: 'Customer account created for Suresh Kumar (RES-2026-0003)',                   ip: '192.168.1.10', device: 'Chrome / Windows', customerId: 'RES-2026-0003' },
+  { id: 'LOG-00136', timestamp: '2026-04-01 11:00:00', user: 'billing@cityline.in', action: 'Edit',   module: 'Customers',     details: 'Payment of ₹449 recorded via Cash for customer RES-2026-0003',                ip: '10.0.0.5', device: 'Chrome / Windows', customerId: 'RES-2026-0003' },
+  { id: 'LOG-00137', timestamp: '2026-04-15 14:30:00', user: 'admin@cityline.in',   action: 'Edit',   module: 'Customers',     details: 'Subscription suspended for RES-2026-0003 — non-payment beyond 15 days',       ip: '192.168.1.10', device: 'Chrome / Windows', customerId: 'RES-2026-0003' },
+  { id: 'LOG-00138', timestamp: '2026-05-02 09:00:00', user: 'billing@cityline.in', action: 'Edit',   module: 'Customers',     details: 'Reactivation payment of ₹898 recorded via UPI for customer RES-2026-0003 (2 months)', ip: '10.0.0.5', device: 'Chrome / Windows', customerId: 'RES-2026-0003' },
+  { id: 'LOG-00139', timestamp: '2026-07-10 14:20:00', user: 'admin@cityline.in',   action: 'Edit',   module: 'Customers',     details: 'Account suspended for RES-2026-0003 — non-payment for 25 days',                ip: '192.168.1.10', device: 'Chrome / Windows', customerId: 'RES-2026-0003' },
+  { id: 'LOG-00140', timestamp: '2026-11-20 10:00:00', user: 'support@cityline.in', action: 'Create', module: 'Support',       details: 'Ticket TKT-2026-1198 raised for RES-2026-0003 — service not restored after payment', ip: '103.25.44.81', device: 'Chrome / Windows', customerId: 'RES-2026-0003' },
+  // ENT-2026-0001 Vikram Industries
+  { id: 'LOG-00141', timestamp: '2026-07-05 09:00:00', user: 'admin@cityline.in',   action: 'Create', module: 'Customers',     details: 'Customer account created for Vikram Industries Pvt Ltd (ENT-2026-0001)',       ip: '192.168.1.10', device: 'Chrome / Windows', customerId: 'ENT-2026-0001' },
+  { id: 'LOG-00142', timestamp: '2026-07-06 10:00:00', user: 'admin@cityline.in',   action: 'Edit',   module: 'Customers',     details: 'KYC approved and GST verified (27AAACV5055K1ZP) for ENT-2026-0001',            ip: '192.168.1.10', device: 'Chrome / Windows', customerId: 'ENT-2026-0001' },
+  { id: 'LOG-00143', timestamp: '2026-07-10 14:00:00', user: 'admin@cityline.in',   action: 'Edit',   module: 'Customers',     details: 'Services activated for ENT-2026-0001: ILL + Business BB on P2P 1Gbps',          ip: '192.168.1.10', device: 'Chrome / Windows', customerId: 'ENT-2026-0001' },
+  { id: 'LOG-00144', timestamp: '2026-08-15 10:00:00', user: 'billing@cityline.in', action: 'Edit',   module: 'Customers',     details: 'Payment of ₹12,999 recorded via NEFT for customer ENT-2026-0001',              ip: '10.0.0.5', device: 'Edge / Windows', customerId: 'ENT-2026-0001' },
+  { id: 'LOG-00145', timestamp: '2026-09-10 15:30:00', user: 'billing@cityline.in', action: 'Create', module: 'Billing',       details: 'Invoice INV-2026-0882 generated for ENT-2026-0001 — ₹12,999',                  ip: '10.0.0.5', device: 'Edge / Windows', customerId: 'ENT-2026-0001' },
+  { id: 'LOG-00146', timestamp: '2026-10-15 14:00:00', user: 'billing@cityline.in', action: 'Edit',   module: 'Customers',     details: 'Payment of ₹12,999 recorded via RTGS for customer ENT-2026-0001',              ip: '10.0.0.5', device: 'Edge / Windows', customerId: 'ENT-2026-0001' },
+  { id: 'LOG-00147', timestamp: '2026-11-10 10:00:00', user: 'admin@cityline.in',   action: 'Edit',   module: 'Customers',     details: 'Plan renewed for ENT-2026-0001: P2P 1Gbps — extended to 2027-11-15',           ip: '192.168.1.10', device: 'Chrome / Windows', customerId: 'ENT-2026-0001' },
+  // RES-2026-0004 Anita Desai
+  { id: 'LOG-00148', timestamp: '2026-06-20 10:00:00', user: 'admin@cityline.in',   action: 'Create', module: 'Customers',     details: 'Customer account created for Anita Desai (RES-2026-0004)',                     ip: '192.168.1.10', device: 'Chrome / Windows', customerId: 'RES-2026-0004' },
+  { id: 'LOG-00149', timestamp: '2026-06-20 11:00:00', user: 'admin@cityline.in',   action: 'Edit',   module: 'Customers',     details: 'KYC documents uploaded and approved for RES-2026-0004',                       ip: '192.168.1.10', device: 'Chrome / Windows', customerId: 'RES-2026-0004' },
+  { id: 'LOG-00150', timestamp: '2026-07-01 11:30:00', user: 'admin@cityline.in',   action: 'Edit',   module: 'Customers',     details: 'Service activated for RES-2026-0004: FTTH 200Mbps + OTT bundle',               ip: '192.168.1.10', device: 'Chrome / Windows', customerId: 'RES-2026-0004' },
+  { id: 'LOG-00151', timestamp: '2026-07-30 14:00:00', user: 'billing@cityline.in', action: 'Edit',   module: 'Customers',     details: 'Payment of ₹1,999 recorded via NEFT for customer RES-2026-0004',               ip: '10.0.0.5', device: 'Edge / Windows', customerId: 'RES-2026-0004' },
+  { id: 'LOG-00152', timestamp: '2026-09-01 09:30:00', user: 'billing@cityline.in', action: 'Edit',   module: 'Customers',     details: 'Payment of ₹1,999 recorded via UPI for customer RES-2026-0004',                ip: '10.0.0.5', device: 'Chrome / Windows', customerId: 'RES-2026-0004' },
+  { id: 'LOG-00153', timestamp: '2026-10-01 10:30:00', user: 'billing@cityline.in', action: 'Edit',   module: 'Customers',     details: 'Payment of ₹1,999 recorded via NEFT for customer RES-2026-0004',               ip: '10.0.0.5', device: 'Edge / Windows', customerId: 'RES-2026-0004' },
+  { id: 'LOG-00154', timestamp: '2026-11-01 09:00:00', user: 'billing@cityline.in', action: 'Edit',   module: 'Customers',     details: 'Payment of ₹1,999 recorded via UPI for customer RES-2026-0004',                ip: '10.0.0.5', device: 'Chrome / Windows', customerId: 'RES-2026-0004' },
+]
+
+const ALL_SEED = [...SEED, ...CUSTOMER_SEED].sort((a, b) => b.timestamp.localeCompare(a.timestamp))
+
+let _logs = [...ALL_SEED]
+let _nextSeq = 155
 const _listeners = []
 
 function notify() { _listeners.forEach(fn => fn([..._logs])) }
 
 export function getAuditLogs() { return _logs }
+
+export function getAuditLogsByCustomer(customerId) {
+  return _logs.filter(e => e.customerId === customerId)
+}
 
 export function subscribeAuditLogs(fn) {
   _listeners.push(fn)
@@ -76,7 +125,7 @@ export function subscribeAuditLogs(fn) {
 // etc.) so an entry is written whenever the underlying action actually
 // happens, never left to a UI component to remember to call. Always
 // prepends (newest first), matching the seed's own sort order.
-export function logAudit({ user, action, module, details, ip, device }) {
+export function logAudit({ user, action, module, details, ip, device, customerId }) {
   const entry = {
     id: `LOG-${String(_nextSeq++).padStart(5, '0')}`,
     timestamp: new Date().toISOString().replace('T', ' ').slice(0, 19),
@@ -86,6 +135,7 @@ export function logAudit({ user, action, module, details, ip, device }) {
     details: details || '',
     ip: ip || '—',
     device: device || '—',
+    ...(customerId ? { customerId } : {}),
   }
   _logs = [entry, ..._logs]
   notify()

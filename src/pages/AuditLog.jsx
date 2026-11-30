@@ -236,7 +236,12 @@ export default function AuditLog() {
                   <td className="px-4 py-3">
                     <span className="px-2 py-0.5 text-xs rounded font-medium bg-navy/8 text-navy">{log.module}</span>
                   </td>
-                  <td className="px-4 py-3 text-xs text-gray-600 max-w-[280px]">{log.details}</td>
+                  <td className="px-4 py-3 text-xs text-gray-600 max-w-[280px]">
+                    <span>{log.details}</span>
+                    {log.customerId && (
+                      <span className="ml-1.5 inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-brand-blue/10 text-brand-blue">{log.customerId}</span>
+                    )}
+                  </td>
                   <td className="px-4 py-3 font-mono text-xs text-gray-500">{log.ip}</td>
                   <td className="px-4 py-3 text-xs text-gray-500 whitespace-nowrap">{log.device}</td>
                 </tr>

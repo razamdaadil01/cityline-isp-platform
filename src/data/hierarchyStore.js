@@ -526,7 +526,7 @@ function assignCustomerToPort(virtualPortId, customerId) {
     v.id === virtualPortId ? { ...v, status: 'In-Use', customerId } : v
   )
   _notify()
-  logAudit({ action: 'Edit', module: 'Network', details: `Assigned customer ${customerId} to virtual port ${virtualPortId}` })
+  logAudit({ action: 'Edit', module: 'Network', details: `Assigned customer ${customerId} to virtual port ${virtualPortId}`, customerId })
 }
 
 function releasePort(virtualPortId) {
