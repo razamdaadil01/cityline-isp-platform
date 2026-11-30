@@ -1,11 +1,11 @@
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useRef, useMemo } from 'react'
 import { useParams, useNavigate, Navigate } from 'react-router-dom'
 import {
   ArrowLeft, Wifi, WifiOff, Phone, Mail, MapPin, Eye, EyeOff,
   Ticket, MessageSquare, Ban, AlertTriangle, FileText, Download,
   CheckCircle, XCircle, Clock, Cpu, Activity, Radio,
   ChevronRight, Edit2, Plus, Signal, Network, Server, Copy,
-  LayoutGrid, List, RotateCcw, AlertOctagon, Zap, RefreshCw, MoreVertical, X,
+  LayoutGrid, List, RotateCcw, AlertOctagon, Zap, RefreshCw, MoreVertical, X, Search,
   PackageSearch, Receipt, Lock, UserX, Upload,
   ClipboardList, Users, CheckCircle2, CreditCard, Send, BookOpen,
 } from 'lucide-react'
@@ -18,7 +18,7 @@ import { getAllCustomers, updateCustomer, effectiveStatus } from '../data/custom
 import { exportCsv } from '../utils/csvExport'
 import { computeExpiry, getCustomerSubscription, computeGst } from '../utils/customerUtils'
 import { getPPPoEId, getAppPassword, getCustomerType } from '../data/customerTypes'
-import { logAudit, getAuditLogs, subscribeAuditLogs } from '../data/auditLogStore'
+import { logAudit, getAuditLogsByCustomer, subscribeAuditLogs } from '../data/auditLogStore'
 import {
   getTickets, saveTicket, nextTicketNumber, computeSlaDeadline,
   subscribeTickets, CATEGORY_SUBCATEGORIES, TECHNICIANS,
@@ -246,15 +246,6 @@ const INVENTORY = [
   { type: 'Router',    model: 'TP-Link C6',   serial: 'TPL2024WR0091', mac: 'D4:AD:BD:00:11:22', signalRx: null,  signalTx: null, port: 'LAN port of ONU',             status: 'online' },
 ]
 
-const ACTIVITY = [
-  { time: '06 May 2026 09:14', actor: 'System',          event: 'PPPoE session started',            meta: 'IP: 10.14.22.45' },
-  { time: '05 May 2026 23:58', actor: 'System',          event: 'PPPoE session terminated',         meta: 'Duration: 14h 32m' },
-  { time: '01 May 2026 10:00', actor: 'Billing Engine',  event: 'Invoice INV-2026-0451 generated',  meta: '₹1,499' },
-  { time: '28 Apr 2026 15:33', actor: 'Pradeep Kumar',   event: 'Payment recorded',                 meta: '₹1,499 via NEFT' },
-  { time: '04 May 2026 11:20', actor: 'Support Agent',   event: 'Ticket TKT-2026-0812 raised',      meta: 'Priority P2' },
-  { time: '18 Apr 2026 14:05', actor: 'Support Agent',   event: 'Ticket TKT-2026-0634 resolved',    meta: 'Resolution: technician visit' },
-  { time: '10 Jan 2023 10:00', actor: 'Admin',           event: 'Customer account created',         meta: 'By: Pradeep Kumar' },
-]
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -576,7 +567,7 @@ function ProfileTab({ customer: initCustomer, notes, setNotes, onSendSms }) {
     updateCustomer(cust.id, { notesArray: updated })
     setSavedNotes(updated)
     setNotes('')
-    logAudit({ action: 'Update', module: 'CRM', details: `Internal note added for ${cust.name}` })
+    logAudit({ action: 'Update', module: 'CRM', details: `Internal note added for ${cust.name}`, customerId: cust.id })
     showProfileToast('Note saved')
   }
 
@@ -1764,7 +1755,7 @@ const FINANCE_SUB_TABS = [
   { label: 'Account Ledger', slug: 'ledger'    },
 ]
 
-function FinanceTab({ customer, setActivityLog }) {
+function FinanceTab({ customer }) {
   const { id: customerId, subTab: subTabParam } = useParams()
   const navigate = useNavigate()
   const [invPage, setInvPage] = useState(1)
@@ -1800,8 +1791,7 @@ function FinanceTab({ customer, setActivityLog }) {
 
   function handleEmailInvoice(inv) {
     setInvMenu(null)
-    const now = formatActivityTime(new Date())
-    setActivityLog(a => [{ time: now, actor: 'Admin', event: `Invoice emailed`, meta: `${inv.no} — sent to ${customer.email}` }, ...a])
+    logAudit({ module: 'Customers', action: 'Edit', details: `Invoice ${inv.no} emailed to ${customer.email}`, customerId: customer.id })
     showInvToast(`Invoice ${inv.no} emailed to ${customer.email}`)
   }
 
@@ -1822,8 +1812,7 @@ function FinanceTab({ customer, setActivityLog }) {
       customerId,
       issuedBy: 'Admin User',
     })
-    const now = formatActivityTime(new Date())
-    setActivityLog(a => [{ time: now, actor: 'Admin', event: 'Credit note issued', meta: `${cn.no} · ₹${Number(creditForm.amount).toLocaleString('en-IN')} — ${creditForm.reason}` }, ...a])
+    logAudit({ module: 'Customers', action: 'Edit', details: `Credit note ${cn.no} issued — ₹${Number(creditForm.amount).toLocaleString('en-IN')} — ${creditForm.reason}`, customerId })
     showInvToast(`Credit note ${cn.no} issued.`)
     setCreditModal(null)
     navigate(`/billing/credit-note/${encodeURIComponent(cn.no)}`)
@@ -1838,8 +1827,7 @@ function FinanceTab({ customer, setActivityLog }) {
   function handleSaveRefund() {
     if (!refundForm.reason) return
     updateInvoice(refundModal, { status: 'refunded' })
-    const now = formatActivityTime(new Date())
-    setActivityLog(a => [{ time: now, actor: 'Admin', event: 'Refund processed', meta: `${refundModal} · ₹${Number(refundForm.amount).toLocaleString('en-IN')} — ${refundForm.reason}` }, ...a])
+    logAudit({ module: 'Customers', action: 'Edit', details: `Refund processed for ${refundModal} — ₹${Number(refundForm.amount).toLocaleString('en-IN')} — ${refundForm.reason}`, customerId })
     showInvToast(`Refund processed for ${refundModal}`)
     setRefundModal(null)
   }
@@ -2074,7 +2062,7 @@ function FinanceTab({ customer, setActivityLog }) {
                               <button
                                 onClick={() => {
                                   cancelInvoice(inv.no)
-                                  logAudit({ module: 'Customers', action: 'Edit', details: `Invoice ${inv.no} cancelled for customer ${customerId}` })
+                                  logAudit({ module: 'Customers', action: 'Edit', details: `Invoice ${inv.no} cancelled for customer ${customerId}`, customerId })
                                   setInvMenu(null)
                                   showInvToast(`Invoice ${inv.no} cancelled.`)
                                 }}
@@ -2562,7 +2550,7 @@ function rxPowerBarPct(rxPower) {
 
 const TR069_INNER_TABS = ['Overview', 'Tasks', 'Faults', 'Network & Wi-Fi', 'Connected Clients', 'Diagnostics', 'Maintenance', 'VoIP']
 
-function TR069Tab({ customerId, setActivityLog }) {
+function TR069Tab({ customerId }) {
   const device = getTr069DeviceByCustomerId(customerId)
   const navigate = useNavigate()
   const [toast, setToast]               = useState(null)
@@ -2629,14 +2617,7 @@ function TR069Tab({ customerId, setActivityLog }) {
   function handleConfirmAction() {
     const action = confirmAction
     setConfirmAction(null)
-    const now = new Date()
-    setActivityLog(a => [{
-      time: formatActivityTime(now),
-      actor: 'Admin',
-      event: `${action.label} command logged`,
-      meta: 'TR-069/ACS integration not connected — not actually sent to a device',
-    }, ...a])
-    logAudit({ module: 'Customers', action: 'Edit', details: `${action.label} command logged for customer ${customerId} (TR-069 — no ACS integration, not sent to a real device)` })
+    logAudit({ module: 'Customers', action: 'Edit', details: `${action.label} command logged for customer ${customerId} (TR-069 — no ACS integration, not sent to a real device)`, customerId })
     showToast(`${action.label} logged to Activity — no ACS integration to actually reach the device yet.`)
   }
 
@@ -3652,34 +3633,143 @@ function MarkDisconnectedModal({ isOpen, customer, settlement, onClose, onConfir
 
 // ── Tab: Activity Logs ───────────────────────────────────────────────────────
 
-function ActivityTab({ activity }) {
+const DATE_PRESETS = [
+  { label: 'Today',    value: 'today' },
+  { label: 'Last 7 days',  value: '7d' },
+  { label: 'Last 30 days', value: '30d' },
+  { label: 'All time',     value: 'all' },
+  { label: 'Custom',       value: 'custom' },
+]
+
+function ActivityTab({ customerId }) {
+  const [allLogs, setAllLogs] = useState(() => getAuditLogsByCustomer(customerId))
+  useEffect(() => {
+    setAllLogs(getAuditLogsByCustomer(customerId))
+    return subscribeAuditLogs(() => setAllLogs(getAuditLogsByCustomer(customerId)))
+  }, [customerId])
+
+  const [search,    setSearch]    = useState('')
+  const [preset,    setPreset]    = useState('all')
+  const [dateFrom,  setDateFrom]  = useState('')
+  const [dateTo,    setDateTo]    = useState('')
+
+  const today = new Date().toISOString().slice(0, 10)
+
+  const filtered = useMemo(() => {
+    const q = search.toLowerCase().trim()
+    const now = new Date()
+
+    let from = ''
+    let to   = ''
+    if (preset === 'today') {
+      from = today; to = today
+    } else if (preset === '7d') {
+      const d = new Date(now); d.setDate(d.getDate() - 6)
+      from = d.toISOString().slice(0, 10); to = today
+    } else if (preset === '30d') {
+      const d = new Date(now); d.setDate(d.getDate() - 29)
+      from = d.toISOString().slice(0, 10); to = today
+    } else if (preset === 'custom') {
+      from = dateFrom; to = dateTo
+    }
+
+    return allLogs.filter(e => {
+      if (q && !e.action?.toLowerCase().includes(q) && !e.details?.toLowerCase().includes(q) && !e.user?.toLowerCase().includes(q)) return false
+      const day = e.timestamp?.slice(0, 10) ?? ''
+      if (from && day < from) return false
+      if (to   && day > to)   return false
+      return true
+    })
+  }, [allLogs, search, preset, dateFrom, dateTo, today])
+
+  const hasFilters = search || preset !== 'all' || (preset === 'custom' && (dateFrom || dateTo))
+
+  function clearFilters() {
+    setSearch(''); setPreset('all'); setDateFrom(''); setDateTo('')
+  }
+
   return (
     <Card padding={false}>
-      <div className="px-5 py-4 border-b border-surface-border">
-        <h3 className="text-sm font-semibold text-gray-800">Audit Trail</h3>
+      {/* Header + search + filter row */}
+      <div className="px-5 py-4 border-b border-surface-border space-y-3">
+        <div className="flex items-center justify-between flex-wrap gap-2">
+          <h3 className="text-sm font-semibold text-gray-800">Activity Log</h3>
+          <span className="text-xs text-gray-400">Showing {filtered.length} of {allLogs.length} entries</span>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {/* Search */}
+          <div className="relative">
+            <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-400" />
+            <input
+              value={search}
+              onChange={e => setSearch(e.target.value)}
+              placeholder="Search action, details, user…"
+              className="pl-8 pr-7 py-1.5 text-xs w-56 bg-white border border-surface-border rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-blue/30"
+            />
+            {search && (
+              <button onClick={() => setSearch('')} className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600">
+                <X size={12} />
+              </button>
+            )}
+          </div>
+          {/* Date presets */}
+          <div className="flex items-center gap-1 flex-wrap">
+            {DATE_PRESETS.map(p => (
+              <button
+                key={p.value}
+                onClick={() => setPreset(p.value)}
+                className={`px-2.5 py-1 text-xs rounded-md font-medium border transition-colors ${preset === p.value ? 'bg-brand-blue text-white border-brand-blue' : 'bg-white text-gray-600 border-surface-border hover:bg-gray-50'}`}
+              >
+                {p.label}
+              </button>
+            ))}
+          </div>
+          {/* Custom date inputs */}
+          {preset === 'custom' && (
+            <div className="flex items-center gap-1.5">
+              <input type="date" value={dateFrom} onChange={e => setDateFrom(e.target.value)}
+                className="px-2 py-1 text-xs border border-surface-border rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-blue/30" />
+              <span className="text-xs text-gray-400">to</span>
+              <input type="date" value={dateTo} onChange={e => setDateTo(e.target.value)}
+                className="px-2 py-1 text-xs border border-surface-border rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-blue/30" />
+            </div>
+          )}
+          {/* Clear */}
+          {hasFilters && (
+            <button onClick={clearFilters} className="flex items-center gap-1 text-xs text-gray-400 hover:text-red-500">
+              <X size={11} /> Clear filters
+            </button>
+          )}
+        </div>
       </div>
-      {activity.length === 0 ? (
-        <div className="text-center py-10">
+
+      {/* Entries */}
+      {filtered.length === 0 ? (
+        <div className="text-center py-12">
           <Activity size={28} className="mx-auto text-gray-200 mb-3" />
-          <p className="text-sm font-medium text-gray-500">No activity yet</p>
-          <p className="text-xs text-gray-400 mt-1">Activity will be recorded here as actions are taken.</p>
+          <p className="text-sm font-medium text-gray-500">No activity found</p>
+          <p className="text-xs text-gray-400 mt-1">
+            {allLogs.length === 0 ? 'Activity will be recorded here as actions are taken.' : 'Try adjusting your search or date filter.'}
+          </p>
         </div>
       ) : (
         <div className="divide-y divide-surface-border">
-          {activity.map((entry, i) => (
-            <div key={i} className="px-5 py-3.5 flex items-start gap-4 hover:bg-gray-50/50">
+          {filtered.map(entry => (
+            <div key={entry.id} className="px-5 py-3.5 flex items-start gap-4 hover:bg-gray-50/50">
               <div className="shrink-0 w-5 h-5 rounded-full bg-brand-blue/10 flex items-center justify-center mt-0.5">
                 <Activity size={10} className="text-brand-blue" />
               </div>
               <div className="flex-1 min-w-0">
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                  <span className="text-sm font-medium text-gray-800">{entry.event}</span>
-                  {entry.meta && <span className="text-xs text-gray-400">— {entry.meta}</span>}
+                  <span className="text-sm font-medium text-gray-800">{entry.action}</span>
+                  {entry.details && <span className="text-xs text-gray-500">— {entry.details}</span>}
                 </div>
                 <div className="flex items-center gap-2 mt-0.5">
-                  <span className="text-xs text-gray-400">{entry.time}</span>
+                  <span className="text-xs text-gray-400">{formatAuditTimestamp(entry.timestamp)}</span>
                   <span className="text-gray-300">·</span>
-                  <span className="text-xs font-medium text-gray-500">{entry.actor}</span>
+                  <span className="text-xs font-medium text-gray-500">{entry.user}</span>
+                  <span className="text-gray-300">·</span>
+                  <span className="text-xs text-gray-400">{entry.module}</span>
                 </div>
               </div>
             </div>
@@ -3983,9 +4073,6 @@ export default function CustomerDetail() {
   const [statusOverride, setStatusOverride] = useState(null)
   const [statusModal, setStatusModal] = useState(null) // 'suspend' | 'terminate' | 'inactive' | null
   const [reactivateModalOpen, setReactivateModalOpen] = useState(false)
-  const [activityLog, setActivityLog] = useState(() => customer.sourceLeadId ? [] : ACTIVITY)
-  const [auditLogs, setAuditLogs] = useState(() => getAuditLogs())
-  useEffect(() => subscribeAuditLogs(setAuditLogs), [])
   const displayStatus = statusOverride ?? customer.status
   // Badge-only — 'expired' is a display derivation (effectiveStatus(), see
   // customersData.js), never the stored status value itself, so every
@@ -4057,8 +4144,6 @@ export default function CustomerDetail() {
 
   useEffect(() => {
     setStatusOverride(null)
-    const nextCustomer = getAllCustomers().find(c => c.id === id)
-    setActivityLog(nextCustomer?.sourceLeadId ? [] : ACTIVITY)
   }, [id])
 
   useEffect(() => {
@@ -4075,11 +4160,9 @@ export default function CustomerDetail() {
   }
 
   function handleReactivate() {
-    const now = formatActivityTime(new Date())
     updateCustomer(id, { status: 'active' })
     setStatusOverride('active')
-    logAudit({ module: 'Customers', action: 'Edit', details: `Customer ${id} reactivated (Suspended → Active)` })
-    setActivityLog(a => [{ time: now, actor: 'Admin', event: 'Customer reactivated', meta: 'Status set back to Active' }, ...a])
+    logAudit({ module: 'Customers', action: 'Edit', details: `Customer ${id} reactivated (Suspended → Active)`, customerId: id })
     setReactivateModalOpen(false)
   }
 
@@ -4117,7 +4200,7 @@ export default function CustomerDetail() {
         notes: 'Activation payment',
         source: 'activation',
       })
-      logAudit({ module: 'Customers', action: 'Edit', details: `Activation payment ₹${Number(credentials.amount).toLocaleString('en-IN')} collected for customer ${id} via ${credentials.mode}` })
+      logAudit({ module: 'Customers', action: 'Edit', details: `Activation payment ₹${Number(credentials.amount).toLocaleString('en-IN')} collected for customer ${id} via ${credentials.mode}`, customerId: id })
     }
 
     // Step 2: create subscription invoice — after payment so credit auto-applies
@@ -4190,9 +4273,7 @@ export default function CustomerDetail() {
       subscription: activationSub,
     })
     setStatusOverride('active')
-    logAudit({ module: 'Customers', action: 'Edit', details: `Customer ${id} activated (Pending Activation → Active)` })
-    const now = formatActivityTime(new Date())
-    setActivityLog(a => [{ time: now, actor: 'Admin', event: 'Customer activated', meta: 'Status: Pending Activation → Active' }, ...a])
+    logAudit({ module: 'Customers', action: 'Edit', details: `Customer ${id} activated (Pending Activation → Active)`, customerId: id })
     setActivationModalOpen(false)
     setActivationSuccessData({
       customerId: id,
@@ -4206,33 +4287,27 @@ export default function CustomerDetail() {
   function handleSendSms(message) {
     const text = message.trim()
     if (!text) return
-    const now = formatActivityTime(new Date())
     const preview = text.length > 80 ? `${text.slice(0, 80)}…` : text
-    logAudit({ module: 'Customers', action: 'Edit', details: `SMS sent to ${customer.phone} for customer ${id}: ${preview}` })
-    setActivityLog(a => [{ time: now, actor: 'Admin', event: `SMS sent to ${customer.phone}`, meta: preview }, ...a])
+    logAudit({ module: 'Customers', action: 'Edit', details: `SMS sent to ${customer.phone} for customer ${id}: ${preview}`, customerId: id })
     setSmsModalOpen(false)
     setSmsToast('SMS logged to Activity — no SMS gateway connected to actually deliver it.')
     setTimeout(() => setSmsToast(null), 3000)
   }
 
   function handleStatusConfirm({ reason, requestedDate }) {
-    const now = formatActivityTime(new Date())
     if (statusModal === 'suspend') {
       updateCustomer(id, { status: 'suspended' })
       setStatusOverride('suspended')
-      logAudit({ module: 'Customers', action: 'Edit', details: `Customer ${id} suspended — reason: ${reason}` })
-      setActivityLog(a => [{ time: now, actor: 'Admin', event: 'Customer suspended', meta: `Reason: ${reason}` }, ...a])
+      logAudit({ module: 'Customers', action: 'Edit', details: `Customer ${id} suspended — reason: ${reason}`, customerId: id })
     } else if (statusModal === 'inactive') {
       updateCustomer(id, { status: 'inactive' })
       setStatusOverride('inactive')
-      logAudit({ module: 'Customers', action: 'Edit', details: `Customer ${id} marked Inactive — reason: ${reason}` })
-      setActivityLog(a => [{ time: now, actor: 'Admin', event: 'Customer marked Inactive', meta: `Reason: ${reason}` }, ...a])
+      logAudit({ module: 'Customers', action: 'Edit', details: `Customer ${id} marked Inactive — reason: ${reason}`, customerId: id })
     } else if (statusModal === 'terminate') {
       updateCustomer(id, { status: 'Pending Disconnection' })
       setStatusOverride('Pending Disconnection')
       const dateMeta = requestedDate ? ` · Requested date: ${requestedDate}` : ''
-      logAudit({ module: 'Customers', action: 'Edit', details: `Customer ${id} disconnection requested — reason: ${reason}${dateMeta}` })
-      setActivityLog(a => [{ time: now, actor: 'Admin', event: 'Disconnection requested (Pending Disconnection)', meta: `Reason: ${reason}${dateMeta}` }, ...a])
+      logAudit({ module: 'Customers', action: 'Edit', details: `Customer ${id} disconnection requested — reason: ${reason}${dateMeta}`, customerId: id })
 
       // Phase 2 — auto-create the disconnection ticket, linked to this
       // customer the same way TicketCreate.jsx's manual "Raise Ticket" flow
@@ -4322,8 +4397,7 @@ export default function CustomerDetail() {
     // actually part of a disconnection-driven recovery.
     linkToRecovery(id, workOrderId)
 
-    logAudit({ module: 'Customers', action: 'Edit', details: `Hardware recovery ${workOrderId} scheduled for customer ${id}` })
-    setActivityLog(a => [{ time: formatActivityTime(now), actor: 'Admin', event: 'Hardware recovery scheduled', meta: `${workOrderId} · Technician: ${form.technician}` }, ...a])
+    logAudit({ module: 'Customers', action: 'Edit', details: `Hardware recovery ${workOrderId} scheduled for customer ${id}`, customerId: id })
     setRecoveryModalOpen(false)
   }
 
@@ -4341,8 +4415,7 @@ export default function CustomerDetail() {
       generatedAt: now.toISOString(),
       generatedBy: 'Admin User',
     })
-    logAudit({ module: 'Customers', action: 'Edit', details: `Final settlement ${settlementId} generated for customer ${id} — ${total >= 0 ? 'due' : 'refund'} ₹${Math.abs(total).toLocaleString('en-IN')}` })
-    setActivityLog(a => [{ time: formatActivityTime(now), actor: 'Admin', event: 'Final settlement generated', meta: `${settlementId} · ${total >= 0 ? 'Due' : 'Refund'}: ₹${Math.abs(total).toLocaleString('en-IN')}` }, ...a])
+    logAudit({ module: 'Customers', action: 'Edit', details: `Final settlement ${settlementId} generated for customer ${id} — ${total >= 0 ? 'due' : 'refund'} ₹${Math.abs(total).toLocaleString('en-IN')}`, customerId: id })
     setSettlementModalOpen(false)
   }
 
@@ -4351,8 +4424,7 @@ export default function CustomerDetail() {
     const nowIso = new Date().toISOString()
     updateCustomer(id, { status: 'Disconnected', disconnectedAt: nowIso })
     setStatusOverride('Disconnected')
-    logAudit({ module: 'Customers', action: 'Edit', details: `Customer ${id} marked Disconnected` })
-    setActivityLog(a => [{ time: formatActivityTime(new Date()), actor: 'Admin', event: 'Customer marked Disconnected', meta: settlement ? `Final settlement: ${settlement.id}` : undefined }, ...a])
+    logAudit({ module: 'Customers', action: 'Edit', details: `Customer ${id} marked Disconnected`, customerId: id })
     setDisconnectModalOpen(false)
   }
 
@@ -4574,44 +4646,14 @@ export default function CustomerDetail() {
         <div className="p-5 sm:p-6">
           {activeTab === 'Profile'         && <ProfileTab  customer={customer} notes={notes} setNotes={setNotes} onSendSms={() => setSmsModalOpen(true)} />}
           {activeTab === 'Package Details' && <PackagesTab customer={customer} />}
-          {activeTab === 'Finance'         && <FinanceTab  customer={customer} setActivityLog={setActivityLog} />}
+          {activeTab === 'Finance'         && <FinanceTab  customer={customer} />}
           {activeTab === 'Tickets'         && <TicketsTab customer={customer} />}
           {activeTab === 'Inventory'       && <InventoryTab customer={customer} />}
           {activeTab === 'Network Map'     && <NetworkMapTab customer={customer} />}
-          {activeTab === 'TR-069'          && !isIntercom && <TR069Tab customerId={id} setActivityLog={setActivityLog} />}
+          {activeTab === 'TR-069'          && !isIntercom && <TR069Tab customerId={id} />}
           {activeTab === 'Circuit Details' && isIntercom  && <CircuitDetailsTab customer={customer} />}
           {activeTab === 'Recordings'      && <RecordingsTab />}
-          {activeTab === 'Activity Logs'   && <ActivityTab activity={
-            customer.sourceLeadId
-              ? auditLogs
-                  .filter(e => e.details?.includes(id) || e.details?.includes(customer.sourceLeadId))
-                  .map(e => {
-                    const d = e.details ?? ''
-                    const m = e.module ?? ''
-                    const a = e.action ?? ''
-                    let label = d
-                    if (m === 'Sales' && a === 'Create') label = 'Lead Created'
-                    else if (m === 'Sales' && a === 'Edit' && d.includes('stage:')) {
-                      const match = d.match(/stage:\s*(.+?)\s*→\s*(.+)/)
-                      label = match ? `Stage Changed: ${match[1]} → ${match[2]}` : 'Stage Changed'
-                    }
-                    else if (m === 'Sales' && a === 'Edit' && d.includes('Hardware confirmed')) label = 'Hardware Confirmed'
-                    else if (m === 'Feasibility' && d.toLowerCase().includes('approved')) label = 'Feasibility Approved'
-                    else if (m === 'Feasibility' && d.toLowerCase().includes('rejected')) label = 'Feasibility Rejected'
-                    else if (m === 'Installations' && d.includes('completed — Customer')) label = 'Installation Completed'
-                    else if (m === 'Installations' && a === 'Edit') label = 'Installation Updated'
-                    else if (m === 'Customers' && d.includes('activated')) label = 'Service Activated'
-                    else if (m === 'Customers' && d.includes('created')) label = 'Customer Created'
-                    else if (m === 'Customers' && a === 'Edit') label = 'Customer Updated'
-                    return {
-                      time: formatAuditTimestamp(e.timestamp),
-                      actor: (e.user || 'System').replace(/@.*$/, ''),
-                      event: label,
-                      meta: d !== label ? d : `${m} · ${a}`,
-                    }
-                  })
-              : activityLog
-          } />}
+          {activeTab === 'Activity Logs'   && <ActivityTab customerId={id} />}
         </div>
       </div>
 

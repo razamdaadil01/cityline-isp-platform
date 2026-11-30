@@ -55,6 +55,7 @@ export default function AddPayment() {
       module: 'Customers',
       action: 'Edit',
       details: `Payment of ₹${amountPaid.toLocaleString('en-IN')} recorded via ${form.mode} for customer ${customerId}${selectedNos.length ? ` — settled ${selectedNos.join(', ')}` : ''} (Receipt ${payment?.receiptNo ?? ''})`,
+      customerId,
     })
 
     navigate(`/customers/${customerId}/finance/payments`)

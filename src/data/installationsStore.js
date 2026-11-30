@@ -487,7 +487,7 @@ export function updateInstallationStatus(id, status, extra = {}) {
 
   if (prevInst) {
     if (createdCustomer) {
-      logAudit({ module: 'Installations', action: 'Edit', details: `Installation ${id} completed — Customer ${createdCustomer.id} created for ${prevInst.customerName}` })
+      logAudit({ module: 'Installations', action: 'Edit', details: `Installation ${id} completed — Customer ${createdCustomer.id} created for ${prevInst.customerName}`, customerId: createdCustomer.id })
     } else {
       logAudit({ module: 'Installations', action: 'Edit', details: `Installation ${id} status: ${prevInst.status} → ${status}` })
     }
@@ -544,7 +544,7 @@ function convertLeadToCustomer(leadId, by) {
   }
 
   addCustomer(finalCustomer)
-  logAudit({ module: 'Customers', action: 'Create', details: `Customer ${finalCustomer.id} created from lead ${lead.id} (${lead.name}) via installation completion` })
+  logAudit({ module: 'Customers', action: 'Create', details: `Customer ${finalCustomer.id} created from lead ${lead.id} (${lead.name}) via installation completion`, customerId: finalCustomer.id })
   const now = new Date().toISOString().split('T')[0]
   saveLead({
     ...lead,
