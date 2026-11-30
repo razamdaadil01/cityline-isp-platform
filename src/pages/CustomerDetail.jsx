@@ -1904,6 +1904,20 @@ function FinanceTab({ customer }) {
 
   // Resolve active sub-tab from URL param; default to 'invoices'
   const activeSlug = FINANCE_SUB_TABS.find(t => t.slug === subTabParam)?.slug ?? 'invoices'
+  const heldAmount = deposit
+    ? (deposit.status === 'Held' ? deposit.amount
+      : deposit.status === 'Partially Refunded' ? deposit.amount - deposit.refundedAmount - deposit.adjustedAmount
+      : 0)
+    : 0
+  const outstanding = customer.outstandingDues ?? 0
+  const depStatusColors = {
+    'Held':              'bg-blue-100 text-blue-700',
+    'Partially Refunded':'bg-amber-100 text-amber-700',
+    'Refunded':          'bg-emerald-100 text-emerald-700',
+    'Adjusted':          'bg-purple-100 text-purple-700',
+  }
+  const depTxnLabels = { collected: 'Collected', refunded: 'Refunded', adjusted: 'Adjusted against dues' }
+  const depTxnColors = { collected: 'text-blue-600', refunded: 'text-emerald-600', adjusted: 'text-purple-600' }
 
   // If URL has no subTab param at all, redirect to /invoices
   if (!subTabParam) {
@@ -2281,17 +2295,7 @@ function FinanceTab({ customer }) {
       )}
 
       {/* Security Deposit */}
-      {activeSlug === 'deposit' && (() => {
-        const heldAmount = deposit ? (deposit.status === 'Held' ? deposit.amount : deposit.status === 'Partially Refunded' ? deposit.amount - deposit.refundedAmount - deposit.adjustedAmount : 0) : 0
-        const statusColors = {
-          'Held':              'bg-blue-100 text-blue-700',
-          'Partially Refunded':'bg-amber-100 text-amber-700',
-          'Refunded':          'bg-emerald-100 text-emerald-700',
-          'Adjusted':          'bg-purple-100 text-purple-700',
-        }
-        const txnLabels = { collected: 'Collected', refunded: 'Refunded', adjusted: 'Adjusted against dues' }
-        const txnColors = { collected: 'text-blue-600', refunded: 'text-emerald-600', adjusted: 'text-purple-600' }
-        return (
+      {activeSlug === 'deposit' && (
           <div className="space-y-4">
             {/* Summary card */}
             <Card>
@@ -2306,7 +2310,7 @@ function FinanceTab({ customer }) {
                       <>
                         <p className="text-2xl font-bold text-gray-900 mt-0.5">₹{deposit.amount.toLocaleString('en-IN')}</p>
                         <div className="flex items-center gap-2 mt-1 flex-wrap">
-                          <span className={`text-xs font-semibold px-2 py-0.5 rounded-full ${statusColors[deposit.status] ?? 'bg-gray-100 text-gray-600'}`}>{deposit.status}</span>
+                          <span className={`text-xs font-semibold px-2 py-0.5 rounded-full ${depStatusColors[deposit.status] ?? 'bg-gray-100 text-gray-600'}`}>{deposit.status}</span>
                           {heldAmount > 0 && heldAmount < deposit.amount && (
                             <span className="text-xs text-gray-500">₹{heldAmount.toLocaleString('en-IN')} currently held</span>
                           )}
@@ -2327,7 +2331,7 @@ function FinanceTab({ customer }) {
                   {deposit && heldAmount > 0 && (
                     <>
                       <Button variant="secondary" size="xs" icon={<ArrowDownLeft size={12} />} onClick={() => { setDepRefundForm({ amount: String(heldAmount), date: new Date().toISOString().slice(0, 10), mode: 'NEFT', referenceNo: '', notes: '' }); setDepRefundOpen(true) }}>Refund</Button>
-                      <Button variant="secondary" size="xs" icon={<ArrowRightLeft size={12} />} onClick={() => { setDepAdjustForm({ amount: String(heldAmount), date: new Date().toISOString().slice(0, 10), notes: '' }); setDepAdjustOpen(true) }}>Adjust Against Dues</Button>
+                      <Button variant="secondary" size="xs" icon={<ArrowRightLeft size={12} />} onClick={() => { setDepAdjustForm({ amount: String(Math.min(heldAmount, outstanding)), date: new Date().toISOString().slice(0, 10), notes: '' }); setDepAdjustOpen(true) }}>Adjust Against Dues</Button>
                     </>
                   )}
                 </div>
@@ -2380,7 +2384,7 @@ function FinanceTab({ customer }) {
                       </div>
                       <div className="flex-1 min-w-0">
                         <div className="flex items-center justify-between gap-2">
-                          <span className={`text-xs font-semibold ${txnColors[tx.type] ?? 'text-gray-700'}`}>{txnLabels[tx.type] ?? tx.type}</span>
+                          <span className={`text-xs font-semibold ${depTxnColors[tx.type] ?? 'text-gray-700'}`}>{depTxnLabels[tx.type] ?? tx.type}</span>
                           <span className="font-mono text-xs font-bold text-gray-800">₹{Number(tx.amount).toLocaleString('en-IN')}</span>
                         </div>
                         <div className="flex items-center gap-2 mt-0.5 flex-wrap">
@@ -2406,8 +2410,7 @@ function FinanceTab({ customer }) {
               </div>
             )}
           </div>
-        )
-      })()}
+      )}
 
       {/* Deposit — Record modal */}
       {depRecordOpen && (
@@ -2479,19 +2482,34 @@ function FinanceTab({ customer }) {
       {depAdjustOpen && deposit && (
         <Modal title="Adjust Deposit Against Dues" onClose={() => setDepAdjustOpen(false)}>
           <div className="space-y-4">
-            <p className="text-xs text-gray-500">Held amount: <span className="font-semibold text-gray-700">₹{(deposit.status === 'Held' ? deposit.amount : deposit.amount - deposit.refundedAmount - deposit.adjustedAmount).toLocaleString('en-IN')}</span></p>
-            <FormField label="Amount to Adjust (₹)" required>
-              <Input type="number" value={depAdjustForm.amount} onChange={e => setDepAdjustForm(f => ({ ...f, amount: e.target.value }))} />
+            <div className="grid grid-cols-2 gap-3 p-3 bg-gray-50 rounded-lg text-sm">
+              <div>
+                <p className="text-xs text-gray-500">Held Deposit</p>
+                <p className="font-semibold text-gray-800">₹{heldAmount.toLocaleString('en-IN')}</p>
+              </div>
+              <div>
+                <p className="text-xs text-gray-500">Outstanding Dues</p>
+                <p className={`font-semibold ${outstanding > 0 ? 'text-red-600' : 'text-gray-400'}`}>₹{outstanding.toLocaleString('en-IN')}</p>
+              </div>
+            </div>
+            {outstanding === 0 && (
+              <div className="flex items-center gap-2 p-3 bg-amber-50 border border-amber-200 rounded-lg">
+                <AlertTriangle size={14} className="text-amber-500 shrink-0" />
+                <p className="text-xs text-amber-700">No outstanding dues to adjust against. Use Refund to return the deposit.</p>
+              </div>
+            )}
+            <FormField label={`Amount to Adjust (₹, max ₹${Math.min(heldAmount, outstanding).toLocaleString('en-IN')})`} required>
+              <Input type="number" min="1" max={Math.min(heldAmount, outstanding)} value={depAdjustForm.amount} onChange={e => setDepAdjustForm(f => ({ ...f, amount: e.target.value }))} disabled={outstanding === 0} />
             </FormField>
             <FormField label="Date">
               <Input type="date" value={depAdjustForm.date} onChange={e => setDepAdjustForm(f => ({ ...f, date: e.target.value }))} />
             </FormField>
             <FormField label="Reason" required>
-              <Textarea rows={2} placeholder="Reason for adjustment (required)" value={depAdjustForm.notes} onChange={e => setDepAdjustForm(f => ({ ...f, notes: e.target.value }))} />
+              <Textarea rows={2} placeholder="Reason for adjustment (required)" value={depAdjustForm.notes} onChange={e => setDepAdjustForm(f => ({ ...f, notes: e.target.value }))} disabled={outstanding === 0} />
             </FormField>
             <div className="flex justify-end gap-2 pt-1">
               <Button variant="secondary" size="sm" onClick={() => setDepAdjustOpen(false)}>Cancel</Button>
-              <Button size="sm" onClick={handleAdjustDeposit} disabled={!depAdjustForm.amount || !depAdjustForm.notes}>Confirm Adjustment</Button>
+              <Button size="sm" onClick={handleAdjustDeposit} disabled={!depAdjustForm.amount || !depAdjustForm.notes || outstanding === 0 || Number(depAdjustForm.amount) > Math.min(heldAmount, outstanding)}>Confirm Adjustment</Button>
             </div>
           </div>
         </Modal>
