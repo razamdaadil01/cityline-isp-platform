@@ -1,5 +1,6 @@
 import { useParams, useNavigate } from 'react-router-dom'
 import { AlertTriangle, Printer, ArrowLeft } from 'lucide-react'
+import { logAudit } from '../data/auditLogStore'
 import { amountInWords } from '../data/billingData'
 import { getCompanyEntity } from '../data/companyEntities'
 import { getDeposits } from '../data/securityDepositStore'
@@ -62,7 +63,7 @@ export default function DepositReceipt() {
           <ArrowLeft size={14} /> Back
         </button>
         <button
-          onClick={() => window.print()}
+          onClick={() => { logAudit({ module: 'Customers', action: 'View', details: `Security deposit receipt ${deposit.depositId} printed for ${deposit.customerId}`, customerId: deposit.customerId }); window.print() }}
           className="flex items-center gap-1.5 px-4 py-2 text-sm font-medium bg-brand-blue text-white rounded-lg hover:bg-brand-blue/90 transition-colors"
         >
           <Printer size={14} /> Print / Download PDF
