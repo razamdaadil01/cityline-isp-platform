@@ -1346,16 +1346,32 @@ function PackagesTab({ customer }) {
     return Math.round((new Date(b) - new Date(a)) / 86400000)
   }
 
+  // ── Postpaid: latest invoice from the shared store ────────────────────────
+  const customerInvoices = localBillingType === 'Postpaid'
+    ? getInvoices().filter(i => i.customerId === customer.id).sort((a, b) => (b.issueDate ?? '').localeCompare(a.issueDate ?? ''))
+    : []
+  const latestInvoice = customerInvoices[0] ?? null
+  const generalDueDays = getGeneralSettings().dueDays ?? 7
+
   let billingRefDate = null   // expiry / due date depending on type
   let suspendsOn = null
   let graceStatus = null      // null | 'in-grace' | 'past-grace'
 
-  if (localBillingType === 'Prepaid' || localBillingType === 'Postpaid') {
+  if (localBillingType === 'Prepaid') {
     billingRefDate = customer.expiry ?? null
     if (billingRefDate) {
       suspendsOn = addDays(billingRefDate, graceDays)
       if (today > billingRefDate && today <= suspendsOn) graceStatus = 'in-grace'
       else if (today > suspendsOn) graceStatus = 'past-grace'
+    }
+  } else if (localBillingType === 'Postpaid') {
+    if (latestInvoice && latestInvoice.status !== 'paid') {
+      billingRefDate = latestInvoice.dueDate ?? (latestInvoice.issueDate ? addDays(latestInvoice.issueDate, generalDueDays) : null)
+      if (billingRefDate) {
+        suspendsOn = addDays(billingRefDate, graceDays)
+        if (today > billingRefDate && today <= suspendsOn) graceStatus = 'in-grace'
+        else if (today > suspendsOn) graceStatus = 'past-grace'
+      }
     }
   } else if (localBillingType === 'Advance') {
     billingRefDate = localAdvancePaidUntil ?? customer.advancePaidUntil ?? null
@@ -1547,9 +1563,28 @@ function PackagesTab({ customer }) {
               <div className="text-gray-500">Paid until</div>
               <div className="text-gray-800 font-medium">{localAdvancePaidUntil ?? '—'}</div>
             </>
+          ) : localBillingType === 'Postpaid' ? (
+            <>
+              {latestInvoice ? (
+                <>
+                  <div className="text-gray-500">Last invoice</div>
+                  <div className="text-gray-800 font-medium">{latestInvoice.issueDate ?? latestInvoice.date ?? '—'}</div>
+                  <div className="text-gray-500">Invoice due</div>
+                  <div className="text-gray-800 font-medium">
+                    {latestInvoice.dueDate ?? (latestInvoice.issueDate ? addDays(latestInvoice.issueDate, generalDueDays) : '—')}
+                    {latestInvoice.status === 'paid' && <span className="ml-2 text-xs text-emerald-600 font-medium">(Paid)</span>}
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="text-gray-500">Invoice status</div>
+                  <div className="text-gray-500 italic text-xs">No invoice yet</div>
+                </>
+              )}
+            </>
           ) : (
             <>
-              <div className="text-gray-500">{localBillingType === 'Postpaid' ? 'Invoice due' : 'Plan expires'}</div>
+              <div className="text-gray-500">Plan expires</div>
               <div className="text-gray-800 font-medium">{customer.expiry ?? '—'}</div>
             </>
           )}
