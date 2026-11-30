@@ -342,7 +342,7 @@ function GeneralTab() {
                 {[
                   { key: 'autoGenerateInvoices', label: 'Auto-generate monthly invoices', desc: 'Invoices generated automatically on billing date' },
                   { key: 'sendInvoiceWhatsapp',  label: 'Send invoice via WhatsApp',      desc: 'WhatsApp invoice PDF to customer on generation' },
-                  { key: 'autoSuspendOnOverdue', label: 'Auto-suspend on overdue',        desc: 'Suspend service after 15 days of non-payment'  },
+                  { key: 'autoSuspendOnOverdue', label: 'Auto-suspend on overdue',        desc: 'Suspend service when the grace period ends'  },
                   { key: 'proratedBilling',      label: 'Prorated billing for new joins', desc: 'Charge proportional amount for partial months'  },
                 ].map(({ key, label, desc }) => (
                   <div key={key} className="flex items-start justify-between p-3 rounded-lg border border-surface-border">

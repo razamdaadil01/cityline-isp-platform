@@ -5,6 +5,7 @@ import {
   CreditCard, CheckCircle, Clock, AlertTriangle, X, Receipt,
   TrendingUp, Filter, History, IndianRupee, AlertCircle,
   MoreVertical, CheckCircle2, RotateCcw, Tag, FileMinus,
+  RefreshCw,
 } from 'lucide-react'
 import Button from '../components/ui/Button'
 import Badge from '../components/ui/Badge'
@@ -14,7 +15,9 @@ import { recordPayment, getPayments, subscribePayments } from '../data/paymentsS
 import { PAYMENT_MODES, normalizeMode } from '../data/paymentModes'
 import { logAudit } from '../data/auditLogStore'
 import { getPlans, MOCK_ADDONS } from '../data/packagesStore'
-import { CUSTOMERS } from '../data/customersData'
+import { CUSTOMERS, getAllCustomers, updateCustomer } from '../data/customersData'
+import { getBillingSettings } from '../data/billingSettingsStore'
+import { getGeneralSettings } from '../data/generalSettingsStore'
 import { applyCoupon, redeemCoupon } from '../data/couponStore'
 import { computeGst } from '../utils/customerUtils'
 import { getCompanyEntity, getActiveCompanyEntities, getEntityState } from '../data/companyEntities'
@@ -1006,6 +1009,189 @@ function CreateInvoiceModal({ onClose, onCreated }) {
   )
 }
 
+// ─── Process Renewals Modal ─────────────────────────────────────────────────
+function _addDays(dateStr, n) {
+  const d = new Date(dateStr)
+  d.setDate(d.getDate() + n)
+  return d.toISOString().slice(0, 10)
+}
+
+function computeRenewalRows() {
+  const today = new Date().toISOString().slice(0, 10)
+  const { gracePeriodDays = 2 } = getBillingSettings()
+  const { dueDays = 7 } = getGeneralSettings()
+  const earliest = _addDays(today, -gracePeriodDays)
+  const latest = _addDays(today, 3)
+  return getAllCustomers()
+    .filter(c => {
+      if (!(c.autoRenew ?? (c.billingType !== 'Postpaid'))) return false
+      if ((c.billingType ?? 'Prepaid') === 'Postpaid') return false
+      const expiry = c.billingType === 'Advance' ? c.advancePaidUntil : c.expiry
+      if (!expiry) return false
+      return expiry >= earliest && expiry <= latest
+    })
+    .map(c => {
+      const expiry = c.billingType === 'Advance' ? c.advancePaidUntil : c.expiry
+      const amount = c.subscription?.price ?? 0
+      const credit = c.creditBalance ?? 0
+      return { customer: c, expiry, amount, credit, dueDays, outcome: credit >= amount ? 'renew' : 'invoice' }
+    })
+}
+
+function processRenewalRows(rows) {
+  const today = new Date().toISOString().slice(0, 10)
+  return rows.map(row => {
+    const { customer, amount, expiry, dueDays } = row
+    const tenureDays = customer.subscription?.tenureDays ?? 30
+    const issueDate = today
+    const dueDate = _addDays(today, dueDays)
+    const taxable = Math.round(amount / 1.18 * 100) / 100
+    const gst = Math.round(taxable * 0.09 * 100) / 100
+    const invoice = addInvoice({
+      customerId: customer.id,
+      entityId: 1,
+      packageId: customer.subscription?.packageId ?? null,
+      packageName: customer.subscription?.packageName ?? customer.plan ?? '',
+      issueDate,
+      dueDate,
+      lines: [{ description: customer.subscription?.packageName ?? customer.plan ?? '', quantity: 1, unitPrice: taxable, amount: taxable, hsnSac: '998422' }],
+      taxableAmount: taxable, cgst: gst, sgst: gst, igst: 0,
+      amount, totalAmount: amount, status: 'pending',
+    })
+    if (invoice.status === 'paid') {
+      const base = expiry > today ? expiry : today
+      const newExpiry = _addDays(base, tenureDays)
+      if (customer.billingType === 'Advance') {
+        updateCustomer(customer.id, { advancePaidUntil: newExpiry })
+      } else {
+        updateCustomer(customer.id, { expiry: newExpiry })
+      }
+      logAudit({ module: 'Billing', action: 'Renewal', details: `Auto-renewed: ${customer.name} (${customer.id}) — ${customer.plan} — ₹${amount} — New expiry: ${newExpiry}`, customerId: customer.id })
+      return { ...row, done: 'renewed', newExpiry, invoiceNo: invoice.no }
+    } else {
+      logAudit({ module: 'Billing', action: 'Invoice Raised', details: `Renewal invoice raised: ${customer.name} (${customer.id}) — ${customer.plan} — ₹${amount} — Due: ${dueDate}`, customerId: customer.id })
+      return { ...row, done: 'invoiced', invoiceNo: invoice.no }
+    }
+  })
+}
+
+function ProcessRenewalModal({ onClose }) {
+  const [stage, setStage] = useState('preview')
+  const [rows] = useState(() => computeRenewalRows())
+  const [results, setResults] = useState(null)
+
+  function handleProcess() {
+    const r = processRenewalRows(rows)
+    setResults(r)
+    setStage('done')
+  }
+
+  const renewed  = results?.filter(r => r.done === 'renewed').length ?? 0
+  const invoiced = results?.filter(r => r.done === 'invoiced').length ?? 0
+
+  return (
+    <Modal isOpen title="Process Renewals" onClose={onClose} size="lg">
+      {stage === 'preview' ? (
+        <div className="space-y-4">
+          <p className="text-sm text-gray-500">
+            {rows.length === 0
+              ? 'No customers are due for renewal right now.'
+              : `${rows.length} customer${rows.length !== 1 ? 's' : ''} due for renewal (expiry within 3 days or in grace period).`}
+          </p>
+          {rows.length > 0 && (
+            <div className="overflow-x-auto rounded-lg border border-surface-border">
+              <table className="w-full text-sm">
+                <thead className="bg-gray-50 text-xs text-gray-500 uppercase tracking-wide">
+                  <tr>
+                    <th className="px-3 py-2 text-left font-medium">Customer</th>
+                    <th className="px-3 py-2 text-left font-medium">Plan</th>
+                    <th className="px-3 py-2 text-left font-medium">Expiry</th>
+                    <th className="px-3 py-2 text-right font-medium">Amount</th>
+                    <th className="px-3 py-2 text-right font-medium">Credit</th>
+                    <th className="px-3 py-2 text-left font-medium">Result</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-surface-border">
+                  {rows.map(r => (
+                    <tr key={r.customer.id} className="bg-white hover:bg-gray-50">
+                      <td className="px-3 py-2.5">
+                        <div className="font-medium text-gray-800">{r.customer.name}</div>
+                        <div className="text-xs text-gray-400">{r.customer.id}</div>
+                      </td>
+                      <td className="px-3 py-2.5 text-gray-700">{r.customer.plan}</td>
+                      <td className="px-3 py-2.5 text-gray-700">{r.expiry}</td>
+                      <td className="px-3 py-2.5 text-right text-gray-700">{fmt(r.amount)}</td>
+                      <td className="px-3 py-2.5 text-right text-gray-700">{fmt(r.credit)}</td>
+                      <td className="px-3 py-2.5">
+                        {r.outcome === 'renew'
+                          ? <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-700"><CheckCircle2 size={11} />Will renew</span>
+                          : <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold bg-amber-100 text-amber-700"><Receipt size={11} />Invoice</span>
+                        }
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          <div className="flex gap-2 pt-1">
+            <Button variant="secondary" size="sm" onClick={onClose} className="flex-1">Cancel</Button>
+            {rows.length > 0 && (
+              <Button size="sm" icon={<RefreshCw size={14} />} onClick={handleProcess} className="flex-1">
+                Confirm & Process {rows.length}
+              </Button>
+            )}
+          </div>
+        </div>
+      ) : (
+        <div className="space-y-4">
+          <div className="grid grid-cols-2 gap-3">
+            <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-4 text-center">
+              <p className="text-2xl font-bold text-emerald-700">{renewed}</p>
+              <p className="text-xs text-emerald-600 mt-1 font-medium">Renewed</p>
+            </div>
+            <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 text-center">
+              <p className="text-2xl font-bold text-amber-700">{invoiced}</p>
+              <p className="text-xs text-amber-600 mt-1 font-medium">Invoices Raised</p>
+            </div>
+          </div>
+          <div className="overflow-x-auto rounded-lg border border-surface-border">
+            <table className="w-full text-sm">
+              <thead className="bg-gray-50 text-xs text-gray-500 uppercase tracking-wide">
+                <tr>
+                  <th className="px-3 py-2 text-left font-medium">Customer</th>
+                  <th className="px-3 py-2 text-left font-medium">Plan</th>
+                  <th className="px-3 py-2 text-left font-medium">Invoice</th>
+                  <th className="px-3 py-2 text-left font-medium">Status</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-surface-border">
+                {results.map(r => (
+                  <tr key={r.customer.id} className="bg-white hover:bg-gray-50">
+                    <td className="px-3 py-2.5">
+                      <div className="font-medium text-gray-800">{r.customer.name}</div>
+                      <div className="text-xs text-gray-400">{r.customer.id}</div>
+                    </td>
+                    <td className="px-3 py-2.5 text-gray-700">{r.customer.plan}</td>
+                    <td className="px-3 py-2.5 text-xs text-gray-500">{r.invoiceNo}</td>
+                    <td className="px-3 py-2.5">
+                      {r.done === 'renewed'
+                        ? <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-700"><CheckCircle2 size={11} />Renewed → {r.newExpiry}</span>
+                        : <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold bg-amber-100 text-amber-700"><Receipt size={11} />Invoice raised</span>
+                      }
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <Button size="sm" onClick={onClose} className="w-full">Done</Button>
+        </div>
+      )}
+    </Modal>
+  )
+}
+
 // ─── Main Billing Page ──────────────────────────────────────────────────────
 export default function Billing() {
   const navigate = useNavigate()
@@ -1057,6 +1243,7 @@ export default function Billing() {
   const [fEntity, setFEntity] = useState('')
   const [renewRow, setRenewRow] = useState(null)
   const [renewDone, setRenewDone] = useState(null)
+  const [showRenewalModal, setShowRenewalModal] = useState(false)
 
   const clearAllFilters = () => {
     setFDateFrom(''); setFDateTo(''); setFCreatedBy('')
@@ -1191,6 +1378,7 @@ export default function Billing() {
           <p className="text-sm text-gray-500 mt-0.5">Manage invoices, collections and payment records</p>
         </div>
         <div className="flex gap-2 shrink-0">
+          <Button variant="secondary" size="sm" icon={<RefreshCw size={14} />} onClick={() => setShowRenewalModal(true)}>Process Renewals</Button>
           <Button variant="secondary" size="sm" icon={<Download size={14} />}>Export</Button>
           <button
             onClick={() => setDrawerOpen(true)}
@@ -1598,6 +1786,11 @@ export default function Billing() {
           onCreated={handleInvoiceCreated}
         />
       </Modal>
+
+      {/* Process Renewals Modal */}
+      {showRenewalModal && (
+        <ProcessRenewalModal onClose={() => setShowRenewalModal(false)} />
+      )}
 
       {/* Renew Subscription Modal (package-recharge tab) */}
       {renewRow && (
