@@ -8,7 +8,7 @@ import {
   LayoutGrid, List, RotateCcw, AlertOctagon, Zap, RefreshCw, MoreVertical, X, Search,
   PackageSearch, Receipt, Lock, UserX, Upload,
   ClipboardList, Users, CheckCircle2, CreditCard, Send, BookOpen,
-  Landmark, ArrowDownLeft, ArrowRightLeft,
+  Landmark, ArrowDownLeft, ArrowRightLeft, BellOff,
 } from 'lucide-react'
 import Badge from '../components/ui/Badge'
 import Button from '../components/ui/Button'
@@ -199,6 +199,7 @@ function makeCustomerFromBase(id) {
       docComment: base.kyc?.docComment ?? '',
       documents: base.kyc?.documents ?? {},
     },
+    dnd: base.dnd ?? null,
     notes: base.notes ?? '',
     notesArray: base.notesArray ?? [],
     selectedPackage: base.selectedPackage ?? null,
@@ -490,6 +491,8 @@ function ProfileTab({ customer: initCustomer, notes, setNotes, onSendSms }) {
   const [viewDoc, setViewDoc] = useState(null)
   const [savedNotes, setSavedNotes] = useState(() => Array.isArray(cust.notesArray) ? cust.notesArray : [])
   const [profileToast, setProfileToast] = useState(null)
+  const [dndModalOpen, setDndModalOpen] = useState(false)
+  const [dndDraftReason, setDndDraftReason] = useState('')
 
   function showProfileToast(msg, type = 'success') {
     setProfileToast({ msg, type })
@@ -1140,6 +1143,30 @@ function ProfileTab({ customer: initCustomer, notes, setNotes, onSendSms }) {
           </div>
         </Card>
 
+        {/* Communication preferences */}
+        <Card>
+          <CardHeader title="Communication Preferences" subtitle="Controls promotional message delivery" />
+          <div className="flex items-start justify-between gap-4 mt-3">
+            <div className="min-w-0">
+              <p className="text-sm font-medium text-gray-700 flex items-center gap-1.5">
+                <BellOff size={14} className={cust.dnd?.enabled ? 'text-red-500' : 'text-gray-400'} />
+                Do Not Disturb (DND)
+              </p>
+              <p className="text-xs text-gray-400 mt-0.5">
+                {cust.dnd?.enabled
+                  ? `Enabled since ${cust.dnd.since} · ${cust.dnd.reason}`
+                  : 'Promotional messages are allowed'}
+              </p>
+            </div>
+            <button
+              onClick={() => { setDndDraftReason(''); setDndModalOpen(true) }}
+              className={`shrink-0 relative w-10 h-5 rounded-full transition-colors duration-200 focus:outline-none focus:ring-2 focus:ring-offset-1 ${cust.dnd?.enabled ? 'bg-red-500 focus:ring-red-400' : 'bg-gray-200 focus:ring-brand-blue'}`}
+            >
+              <span className={`absolute top-0.5 w-4 h-4 bg-white rounded-full shadow transition-transform duration-200 ${cust.dnd?.enabled ? 'translate-x-5' : 'translate-x-0.5'}`} />
+            </button>
+          </div>
+        </Card>
+
         {/* Internal notes */}
         <Card>
           <CardHeader title="Internal Notes" subtitle="Only visible to staff" />
@@ -1167,6 +1194,48 @@ function ProfileTab({ customer: initCustomer, notes, setNotes, onSendSms }) {
           </div>
         </Card>
       </div>
+      {dndModalOpen && (
+        <Modal
+          isOpen
+          title={cust.dnd?.enabled ? 'Disable DND' : 'Enable DND'}
+          onClose={() => setDndModalOpen(false)}
+        >
+          <div className="space-y-4">
+            {cust.dnd?.enabled ? (
+              <p className="text-sm text-gray-600">This will re-enable promotional messages for <span className="font-medium">{cust.name}</span>.</p>
+            ) : (
+              <p className="text-sm text-gray-600">Promotional messages will be blocked for <span className="font-medium">{cust.name}</span>. Transactional messages (invoices, OTPs, service updates) will still be allowed.</p>
+            )}
+            <FormField label="Reason" required>
+              <Input
+                placeholder="Reason for DND change (required)"
+                value={dndDraftReason}
+                onChange={e => setDndDraftReason(e.target.value)}
+              />
+            </FormField>
+            <div className="flex justify-end gap-2 pt-1">
+              <Button variant="secondary" size="sm" onClick={() => setDndModalOpen(false)}>Cancel</Button>
+              <Button
+                size="sm"
+                variant={cust.dnd?.enabled ? 'secondary' : 'danger'}
+                disabled={!dndDraftReason.trim()}
+                onClick={() => {
+                  const enabling = !cust.dnd?.enabled
+                  const today = new Date().toISOString().slice(0, 10)
+                  const newDnd = { enabled: enabling, since: today, reason: dndDraftReason.trim(), updatedBy: 'Admin User' }
+                  updateCustomer(cust.id, { dnd: newDnd })
+                  setCust(c => ({ ...c, dnd: newDnd }))
+                  logAudit({ module: 'Customers', action: 'Edit', details: `DND ${enabling ? 'enabled' : 'disabled'} for ${cust.id} — ${dndDraftReason.trim()}`, customerId: cust.id })
+                  setDndModalOpen(false)
+                  showProfileToast(`DND ${enabling ? 'enabled' : 'disabled'} for ${cust.name}.`)
+                }}
+              >
+                {cust.dnd?.enabled ? 'Disable DND' : 'Enable DND'}
+              </Button>
+            </div>
+          </div>
+        </Modal>
+      )}
       <DocumentViewModal doc={viewDoc} onClose={() => setViewDoc(null)} />
       {profileToast && (
         <div className={`fixed top-6 right-6 z-50 flex items-center gap-2.5 ${profileToast.type === 'warn' ? 'bg-amber-500' : 'bg-emerald-600'} text-white px-4 py-3 rounded-xl shadow-lg text-sm font-medium pointer-events-none`}>
@@ -3599,8 +3668,12 @@ const SMS_TEMPLATES = [
 
 function SendSmsModal({ isOpen, customer, onClose, onSend }) {
   const [message, setMessage] = useState('')
+  const [msgType, setMsgType] = useState('Transactional')
 
-  useEffect(() => { if (isOpen) setMessage('') }, [isOpen])
+  useEffect(() => { if (isOpen) { setMessage(''); setMsgType('Transactional') } }, [isOpen])
+
+  const isDnd = customer?.dnd?.enabled
+  const blockedByDnd = isDnd && msgType === 'Promotional'
 
   return (
     <Modal
@@ -3611,7 +3684,7 @@ function SendSmsModal({ isOpen, customer, onClose, onSend }) {
       footer={
         <>
           <Button variant="secondary" size="sm" onClick={onClose}>Cancel</Button>
-          <Button size="sm" onClick={() => onSend(message)} disabled={!message.trim()}>Send</Button>
+          <Button size="sm" onClick={() => onSend(message, msgType)} disabled={!message.trim() || blockedByDnd}>Send</Button>
         </>
       }
     >
@@ -3619,13 +3692,31 @@ function SendSmsModal({ isOpen, customer, onClose, onSend }) {
         <FormField label="Recipient">
           <Input value={customer?.phone ?? ''} disabled />
         </FormField>
+        <FormField label="Message Type">
+          <Select value={msgType} onChange={e => setMsgType(e.target.value)}>
+            <option value="Transactional">Transactional (payment reminders, invoices, OTPs, service updates)</option>
+            <option value="Promotional">Promotional (offers, campaigns, marketing)</option>
+          </Select>
+        </FormField>
+        {isDnd && msgType === 'Promotional' && (
+          <div className="flex items-start gap-2 px-3 py-2.5 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700">
+            <BellOff size={14} className="shrink-0 mt-0.5" />
+            Customer is on DND – promotional messages are blocked.
+          </div>
+        )}
+        {isDnd && msgType === 'Transactional' && (
+          <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-gray-50 border border-gray-200 text-xs text-gray-500">
+            <CheckCircle size={12} className="shrink-0 text-emerald-500" />
+            Transactional – allowed under DND.
+          </div>
+        )}
         <FormField label="Message" required>
           <Textarea value={message} onChange={e => setMessage(e.target.value)} rows={4} placeholder="Type a message…" />
         </FormField>
         <div className="flex flex-wrap gap-2">
           {SMS_TEMPLATES.map(t => (
             <button
-              key={t.label} type="button" onClick={() => setMessage(t.text)}
+              key={t.label} type="button" onClick={() => { setMessage(t.text); setMsgType('Transactional') }}
               className="px-2.5 py-1 rounded-lg text-xs font-medium bg-brand-blue/5 text-brand-blue border border-brand-blue/20 hover:bg-brand-blue/10 transition-colors"
             >
               {t.label}
@@ -4577,11 +4668,18 @@ export default function CustomerDetail() {
     })
   }
 
-  function handleSendSms(message) {
+  function handleSendSms(message, type = 'Transactional') {
     const text = message.trim()
     if (!text) return
+    if (customer.dnd?.enabled && type === 'Promotional') {
+      logAudit({ module: 'Customers', action: 'Edit', details: `Promotional SMS blocked (DND) for ${id}: ${text.length > 80 ? text.slice(0, 80) + '…' : text}`, customerId: id })
+      setSmsModalOpen(false)
+      setSmsToast('Promotional SMS blocked — customer is on DND.')
+      setTimeout(() => setSmsToast(null), 3000)
+      return
+    }
     const preview = text.length > 80 ? `${text.slice(0, 80)}…` : text
-    logAudit({ module: 'Customers', action: 'Edit', details: `SMS sent to ${customer.phone} for customer ${id}: ${preview}`, customerId: id })
+    logAudit({ module: 'Customers', action: 'Edit', details: `${type} SMS sent to ${customer.phone} for customer ${id}: ${preview}`, customerId: id })
     setSmsModalOpen(false)
     setSmsToast('SMS logged to Activity — no SMS gateway connected to actually deliver it.')
     setTimeout(() => setSmsToast(null), 3000)
@@ -4761,6 +4859,11 @@ export default function CustomerDetail() {
               <div className="flex flex-wrap items-center gap-2 mb-1">
                 <h1 className="text-xl font-bold text-gray-900">{customer.name}</h1>
                 <Badge variant={statusCfg.variant} dot>{statusCfg.label}</Badge>
+                {customer.dnd?.enabled && (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold bg-red-100 text-red-700 border border-red-200">
+                    <BellOff size={10} />DND
+                  </span>
+                )}
                 <span className={`flex items-center gap-1 text-xs font-medium ${customer.online ? 'text-emerald-600' : 'text-gray-400'}`}>
                   {customer.online ? <Wifi size={12} /> : <WifiOff size={12} />}
                   {customer.online ? 'Online' : 'Offline'}
