@@ -54,6 +54,7 @@ import Payments from './pages/Payments'
 import Collection from './pages/Collection'
 import InvoicePDF from './pages/InvoicePDF'
 import PaymentReceipt from './pages/PaymentReceipt'
+import DepositReceipt from './pages/DepositReceipt'
 import CreditNotePDF from './pages/CreditNotePDF'
 import Support from './pages/Support'
 import TicketList from './pages/TicketList'
@@ -213,6 +214,7 @@ export default function App() {
           <Route path="/billing/credit-note/:id" element={<CreditNotePDF />} />
           <Route path="/payments" element={<Payments />} />
           <Route path="/payments/receipt/:id" element={<PaymentReceipt />} />
+          <Route path="/deposit-receipt/:depositId" element={<DepositReceipt />} />
           <Route path="/collection" element={<Collection />} />
           <Route path="/support" element={<Support />} />
           <Route path="/support/ticket/:id" element={<RedirectTicket />} />

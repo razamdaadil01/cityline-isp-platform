@@ -8,6 +8,7 @@ import {
   LayoutGrid, List, RotateCcw, AlertOctagon, Zap, RefreshCw, MoreVertical, X, Search,
   PackageSearch, Receipt, Lock, UserX, Upload,
   ClipboardList, Users, CheckCircle2, CreditCard, Send, BookOpen,
+  Landmark, ArrowDownLeft, ArrowRightLeft,
 } from 'lucide-react'
 import Badge from '../components/ui/Badge'
 import Button from '../components/ui/Button'
@@ -19,6 +20,10 @@ import { exportCsv } from '../utils/csvExport'
 import { computeExpiry, getCustomerSubscription, computeGst } from '../utils/customerUtils'
 import { getPPPoEId, getAppPassword, getCustomerType } from '../data/customerTypes'
 import { logAudit, getAuditLogsByCustomer, subscribeAuditLogs } from '../data/auditLogStore'
+import {
+  getDeposit, getDepositHeldAmount, subscribeDeposits, recordDeposit,
+  refundDeposit, adjustDeposit, DEPOSIT_MODES,
+} from '../data/securityDepositStore'
 import {
   getTickets, saveTicket, nextTicketNumber, computeSlaDeadline,
   subscribeTickets, CATEGORY_SUBCATEGORIES, TECHNICIANS,
@@ -1750,9 +1755,10 @@ function PackagesTab({ customer }) {
 // ── Tab: Finance ─────────────────────────────────────────────────────────────
 
 const FINANCE_SUB_TABS = [
-  { label: 'Invoices',       slug: 'invoices'  },
-  { label: 'Payments',       slug: 'payments'  },
-  { label: 'Account Ledger', slug: 'ledger'    },
+  { label: 'Invoices',          slug: 'invoices'  },
+  { label: 'Payments',          slug: 'payments'  },
+  { label: 'Account Ledger',    slug: 'ledger'    },
+  { label: 'Security Deposit',  slug: 'deposit'   },
 ]
 
 function FinanceTab({ customer }) {
@@ -1851,6 +1857,50 @@ function FinanceTab({ customer }) {
     setRealPayments(getPaymentsForCustomer(customer.id))
     return subscribePayments(() => setRealPayments(getPaymentsForCustomer(customer.id)))
   }, [customer.id])
+
+  const [deposit, setDeposit] = useState(() => getDeposit(customer.id))
+  useEffect(() => {
+    setDeposit(getDeposit(customer.id))
+    return subscribeDeposits(() => setDeposit(getDeposit(customer.id)))
+  }, [customer.id])
+
+  // Deposit action modals
+  const [depRecordOpen, setDepRecordOpen] = useState(false)
+  const [depRecordForm, setDepRecordForm] = useState({ amount: '', collectedOn: new Date().toISOString().slice(0, 10), mode: 'Cash', referenceNo: '', collectedBy: 'Admin User', notes: '' })
+  const [depRefundOpen, setDepRefundOpen] = useState(false)
+  const [depRefundForm, setDepRefundForm] = useState({ amount: '', date: new Date().toISOString().slice(0, 10), mode: 'NEFT', referenceNo: '', notes: '' })
+  const [depAdjustOpen, setDepAdjustOpen] = useState(false)
+  const [depAdjustForm, setDepAdjustForm] = useState({ amount: '', date: new Date().toISOString().slice(0, 10), notes: '' })
+  const [depToast, setDepToast] = useState(null)
+
+  function showDepToast(msg) {
+    setDepToast(msg)
+    setTimeout(() => setDepToast(null), 3000)
+  }
+
+  function handleRecordDeposit() {
+    if (!depRecordForm.amount || !depRecordForm.collectedOn) return
+    const dep = recordDeposit({ ...depRecordForm, customerId: customer.id, amount: Number(depRecordForm.amount) })
+    logAudit({ module: 'Customers', action: 'Edit', details: `Security deposit ₹${Number(depRecordForm.amount).toLocaleString('en-IN')} recorded via ${depRecordForm.mode} for ${customer.id}`, customerId: customer.id })
+    setDepRecordOpen(false)
+    showDepToast(`Deposit ${dep.depositId} recorded.`)
+  }
+
+  function handleRefundDeposit() {
+    if (!depRefundForm.amount || !depRefundForm.notes) return
+    refundDeposit(customer.id, { ...depRefundForm, amount: Number(depRefundForm.amount) })
+    logAudit({ module: 'Customers', action: 'Edit', details: `Security deposit refund ₹${Number(depRefundForm.amount).toLocaleString('en-IN')} processed for ${customer.id} — ${depRefundForm.notes}`, customerId: customer.id })
+    setDepRefundOpen(false)
+    showDepToast('Deposit refund recorded.')
+  }
+
+  function handleAdjustDeposit() {
+    if (!depAdjustForm.amount || !depAdjustForm.notes) return
+    adjustDeposit(customer.id, { ...depAdjustForm, amount: Number(depAdjustForm.amount) })
+    logAudit({ module: 'Customers', action: 'Edit', details: `Security deposit ₹${Number(depAdjustForm.amount).toLocaleString('en-IN')} adjusted against dues for ${customer.id} — ${depAdjustForm.notes}`, customerId: customer.id })
+    setDepAdjustOpen(false)
+    showDepToast('Deposit adjusted against dues.')
+  }
 
   // Resolve active sub-tab from URL param; default to 'invoices'
   const activeSlug = FINANCE_SUB_TABS.find(t => t.slug === subTabParam)?.slug ?? 'invoices'
@@ -2228,6 +2278,231 @@ function FinanceTab({ customer }) {
           </div>}
           {activeLedger.length > 0 && <Pagination page={ledPage} total={ledTotal} pages={ledPages} onPage={setLedPage} label="entries" />}
         </Card>
+      )}
+
+      {/* Security Deposit */}
+      {activeSlug === 'deposit' && (() => {
+        const heldAmount = deposit ? (deposit.status === 'Held' ? deposit.amount : deposit.status === 'Partially Refunded' ? deposit.amount - deposit.refundedAmount - deposit.adjustedAmount : 0) : 0
+        const statusColors = {
+          'Held':              'bg-blue-100 text-blue-700',
+          'Partially Refunded':'bg-amber-100 text-amber-700',
+          'Refunded':          'bg-emerald-100 text-emerald-700',
+          'Adjusted':          'bg-purple-100 text-purple-700',
+        }
+        const txnLabels = { collected: 'Collected', refunded: 'Refunded', adjusted: 'Adjusted against dues' }
+        const txnColors = { collected: 'text-blue-600', refunded: 'text-emerald-600', adjusted: 'text-purple-600' }
+        return (
+          <div className="space-y-4">
+            {/* Summary card */}
+            <Card>
+              <div className="flex items-start justify-between gap-4">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-xl bg-blue-50 flex items-center justify-center shrink-0">
+                    <Landmark size={18} className="text-brand-blue" />
+                  </div>
+                  <div>
+                    <p className="text-xs text-gray-500 font-medium">Security Deposit</p>
+                    {deposit ? (
+                      <>
+                        <p className="text-2xl font-bold text-gray-900 mt-0.5">₹{deposit.amount.toLocaleString('en-IN')}</p>
+                        <div className="flex items-center gap-2 mt-1 flex-wrap">
+                          <span className={`text-xs font-semibold px-2 py-0.5 rounded-full ${statusColors[deposit.status] ?? 'bg-gray-100 text-gray-600'}`}>{deposit.status}</span>
+                          {heldAmount > 0 && heldAmount < deposit.amount && (
+                            <span className="text-xs text-gray-500">₹{heldAmount.toLocaleString('en-IN')} currently held</span>
+                          )}
+                        </div>
+                      </>
+                    ) : (
+                      <p className="text-sm text-gray-400 mt-1">No deposit on record</p>
+                    )}
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 flex-wrap justify-end">
+                  {!deposit && (
+                    <Button size="xs" icon={<Plus size={12} />} onClick={() => { setDepRecordForm({ amount: customer.payment?.securityDeposit ?? '', collectedOn: new Date().toISOString().slice(0, 10), mode: 'Cash', referenceNo: '', collectedBy: 'Admin User', notes: '' }); setDepRecordOpen(true) }}>Record Deposit</Button>
+                  )}
+                  {deposit && (
+                    <Button variant="secondary" size="xs" icon={<Receipt size={12} />} onClick={() => { navigate(`/deposit-receipt/${encodeURIComponent(deposit.depositId)}`); logAudit({ module: 'Customers', action: 'View', details: `Security deposit receipt ${deposit.depositId} viewed for ${customer.id}`, customerId: customer.id }) }}>View Receipt</Button>
+                  )}
+                  {deposit && heldAmount > 0 && (
+                    <>
+                      <Button variant="secondary" size="xs" icon={<ArrowDownLeft size={12} />} onClick={() => { setDepRefundForm({ amount: String(heldAmount), date: new Date().toISOString().slice(0, 10), mode: 'NEFT', referenceNo: '', notes: '' }); setDepRefundOpen(true) }}>Refund</Button>
+                      <Button variant="secondary" size="xs" icon={<ArrowRightLeft size={12} />} onClick={() => { setDepAdjustForm({ amount: String(heldAmount), date: new Date().toISOString().slice(0, 10), notes: '' }); setDepAdjustOpen(true) }}>Adjust Against Dues</Button>
+                    </>
+                  )}
+                </div>
+              </div>
+              {deposit && (
+                <div className="mt-4 pt-4 border-t border-surface-border grid grid-cols-2 gap-x-6 gap-y-2 text-sm">
+                  <div className="flex items-center justify-between">
+                    <span className="text-gray-500 text-xs">Receipt No.</span>
+                    <span className="font-mono text-xs text-gray-700 font-semibold">{deposit.depositId}</span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-gray-500 text-xs">Collected On</span>
+                    <span className="text-xs text-gray-700">{deposit.collectedOn}</span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-gray-500 text-xs">Mode</span>
+                    <span className="text-xs text-gray-700">{deposit.mode}</span>
+                  </div>
+                  {deposit.referenceNo && (
+                    <div className="flex items-center justify-between">
+                      <span className="text-gray-500 text-xs">Reference No.</span>
+                      <span className="font-mono text-xs text-gray-700">{deposit.referenceNo}</span>
+                    </div>
+                  )}
+                  <div className="flex items-center justify-between">
+                    <span className="text-gray-500 text-xs">Collected By</span>
+                    <span className="text-xs text-gray-700">{deposit.collectedBy}</span>
+                  </div>
+                  {deposit.notes && (
+                    <div className="col-span-2 flex items-start justify-between gap-2">
+                      <span className="text-gray-500 text-xs shrink-0">Notes</span>
+                      <span className="text-xs text-gray-700 text-right">{deposit.notes}</span>
+                    </div>
+                  )}
+                </div>
+              )}
+            </Card>
+
+            {/* Transaction history */}
+            {deposit && deposit.transactions.length > 0 && (
+              <Card padding={false}>
+                <div className="px-5 py-4 border-b border-surface-border">
+                  <h3 className="text-sm font-semibold text-gray-800">Deposit Transactions</h3>
+                </div>
+                <div className="divide-y divide-surface-border">
+                  {[...deposit.transactions].reverse().map((tx, i) => (
+                    <div key={i} className="px-5 py-3 flex items-start gap-3">
+                      <div className={`mt-0.5 w-6 h-6 rounded-full flex items-center justify-center shrink-0 ${tx.type === 'collected' ? 'bg-blue-50' : tx.type === 'refunded' ? 'bg-emerald-50' : 'bg-purple-50'}`}>
+                        {tx.type === 'collected' ? <Plus size={12} className="text-blue-600" /> : tx.type === 'refunded' ? <ArrowDownLeft size={12} className="text-emerald-600" /> : <ArrowRightLeft size={12} className="text-purple-600" />}
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className={`text-xs font-semibold ${txnColors[tx.type] ?? 'text-gray-700'}`}>{txnLabels[tx.type] ?? tx.type}</span>
+                          <span className="font-mono text-xs font-bold text-gray-800">₹{Number(tx.amount).toLocaleString('en-IN')}</span>
+                        </div>
+                        <div className="flex items-center gap-2 mt-0.5 flex-wrap">
+                          <span className="text-xs text-gray-400">{tx.date}</span>
+                          {tx.mode && <span className="text-xs text-gray-400">· {tx.mode}</span>}
+                          {tx.referenceNo && <span className="font-mono text-xs text-gray-400">· {tx.referenceNo}</span>}
+                        </div>
+                        {tx.notes && <p className="text-xs text-gray-500 mt-0.5">{tx.notes}</p>}
+                        <p className="text-xs text-gray-400 mt-0.5">By {tx.by}</p>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </Card>
+            )}
+
+            {/* Empty state */}
+            {!deposit && (
+              <div className="text-center py-10">
+                <Landmark size={28} className="mx-auto text-gray-200 mb-3" />
+                <p className="text-sm font-medium text-gray-500">No security deposit on record</p>
+                <p className="text-xs text-gray-400 mt-1">Use "Record Deposit" to add one.</p>
+              </div>
+            )}
+          </div>
+        )
+      })()}
+
+      {/* Deposit — Record modal */}
+      {depRecordOpen && (
+        <Modal title="Record Security Deposit" onClose={() => setDepRecordOpen(false)}>
+          <div className="space-y-4">
+            <FormField label="Amount (₹)" required>
+              <Input type="number" placeholder="e.g. 1000" value={depRecordForm.amount} onChange={e => setDepRecordForm(f => ({ ...f, amount: e.target.value }))} />
+            </FormField>
+            <div className="grid grid-cols-2 gap-4">
+              <FormField label="Collected On" required>
+                <Input type="date" value={depRecordForm.collectedOn} onChange={e => setDepRecordForm(f => ({ ...f, collectedOn: e.target.value }))} />
+              </FormField>
+              <FormField label="Mode">
+                <Select value={depRecordForm.mode} onChange={e => setDepRecordForm(f => ({ ...f, mode: e.target.value }))}>
+                  {DEPOSIT_MODES.map(m => <option key={m}>{m}</option>)}
+                </Select>
+              </FormField>
+            </div>
+            <FormField label="Reference No.">
+              <Input placeholder="UPI/NEFT/Cheque reference" value={depRecordForm.referenceNo} onChange={e => setDepRecordForm(f => ({ ...f, referenceNo: e.target.value }))} />
+            </FormField>
+            <FormField label="Collected By">
+              <Input value={depRecordForm.collectedBy} onChange={e => setDepRecordForm(f => ({ ...f, collectedBy: e.target.value }))} />
+            </FormField>
+            <FormField label="Notes">
+              <Textarea rows={2} placeholder="Optional notes" value={depRecordForm.notes} onChange={e => setDepRecordForm(f => ({ ...f, notes: e.target.value }))} />
+            </FormField>
+            <div className="flex justify-end gap-2 pt-1">
+              <Button variant="secondary" size="sm" onClick={() => setDepRecordOpen(false)}>Cancel</Button>
+              <Button size="sm" onClick={handleRecordDeposit} disabled={!depRecordForm.amount || !depRecordForm.collectedOn}>Record Deposit</Button>
+            </div>
+          </div>
+        </Modal>
+      )}
+
+      {/* Deposit — Refund modal */}
+      {depRefundOpen && deposit && (
+        <Modal title="Refund Security Deposit" onClose={() => setDepRefundOpen(false)}>
+          <div className="space-y-4">
+            <p className="text-xs text-gray-500">Held amount: <span className="font-semibold text-gray-700">₹{(deposit.status === 'Held' ? deposit.amount : deposit.amount - deposit.refundedAmount - deposit.adjustedAmount).toLocaleString('en-IN')}</span></p>
+            <FormField label="Refund Amount (₹)" required>
+              <Input type="number" value={depRefundForm.amount} onChange={e => setDepRefundForm(f => ({ ...f, amount: e.target.value }))} />
+            </FormField>
+            <div className="grid grid-cols-2 gap-4">
+              <FormField label="Date">
+                <Input type="date" value={depRefundForm.date} onChange={e => setDepRefundForm(f => ({ ...f, date: e.target.value }))} />
+              </FormField>
+              <FormField label="Mode">
+                <Select value={depRefundForm.mode} onChange={e => setDepRefundForm(f => ({ ...f, mode: e.target.value }))}>
+                  {DEPOSIT_MODES.map(m => <option key={m}>{m}</option>)}
+                </Select>
+              </FormField>
+            </div>
+            <FormField label="Reference No.">
+              <Input placeholder="NEFT/UPI reference" value={depRefundForm.referenceNo} onChange={e => setDepRefundForm(f => ({ ...f, referenceNo: e.target.value }))} />
+            </FormField>
+            <FormField label="Reason" required>
+              <Textarea rows={2} placeholder="Reason for refund (required)" value={depRefundForm.notes} onChange={e => setDepRefundForm(f => ({ ...f, notes: e.target.value }))} />
+            </FormField>
+            <div className="flex justify-end gap-2 pt-1">
+              <Button variant="secondary" size="sm" onClick={() => setDepRefundOpen(false)}>Cancel</Button>
+              <Button variant="danger" size="sm" onClick={handleRefundDeposit} disabled={!depRefundForm.amount || !depRefundForm.notes}>Confirm Refund</Button>
+            </div>
+          </div>
+        </Modal>
+      )}
+
+      {/* Deposit — Adjust Against Dues modal */}
+      {depAdjustOpen && deposit && (
+        <Modal title="Adjust Deposit Against Dues" onClose={() => setDepAdjustOpen(false)}>
+          <div className="space-y-4">
+            <p className="text-xs text-gray-500">Held amount: <span className="font-semibold text-gray-700">₹{(deposit.status === 'Held' ? deposit.amount : deposit.amount - deposit.refundedAmount - deposit.adjustedAmount).toLocaleString('en-IN')}</span></p>
+            <FormField label="Amount to Adjust (₹)" required>
+              <Input type="number" value={depAdjustForm.amount} onChange={e => setDepAdjustForm(f => ({ ...f, amount: e.target.value }))} />
+            </FormField>
+            <FormField label="Date">
+              <Input type="date" value={depAdjustForm.date} onChange={e => setDepAdjustForm(f => ({ ...f, date: e.target.value }))} />
+            </FormField>
+            <FormField label="Reason" required>
+              <Textarea rows={2} placeholder="Reason for adjustment (required)" value={depAdjustForm.notes} onChange={e => setDepAdjustForm(f => ({ ...f, notes: e.target.value }))} />
+            </FormField>
+            <div className="flex justify-end gap-2 pt-1">
+              <Button variant="secondary" size="sm" onClick={() => setDepAdjustOpen(false)}>Cancel</Button>
+              <Button size="sm" onClick={handleAdjustDeposit} disabled={!depAdjustForm.amount || !depAdjustForm.notes}>Confirm Adjustment</Button>
+            </div>
+          </div>
+        </Modal>
+      )}
+
+      {/* Deposit toast */}
+      {depToast && (
+        <div className="fixed bottom-6 right-6 z-50 bg-gray-900 text-white text-sm px-4 py-2.5 rounded-xl shadow-lg flex items-center gap-2">
+          <CheckCircle size={14} className="text-green-400 shrink-0" />
+          {depToast}
+        </div>
       )}
 
       {/* Credit Note Modal */}
@@ -3533,7 +3808,7 @@ function GenerateSettlementModal({ isOpen, customer, recovery, onClose, onSubmit
 
   const outstanding = customer.outstandingDues ?? 0
   const proRata = computeProRataCharge(customer)
-  const securityDeposit = customer.payment?.securityDeposit ?? 0
+  const securityDeposit = getDepositHeldAmount(customer.id) || (customer.payment?.securityDeposit ?? 0)
   const total = Math.round((outstanding + proRata + hardwarePenalty - securityDeposit) * 100) / 100
   const recoveryCfg = recovery ? (RECOVERY_STATUS_CFG[recovery.status] ?? RECOVERY_STATUS_CFG.pending) : null
 
@@ -4404,6 +4679,7 @@ export default function CustomerDetail() {
   function handleGenerateSettlement({ lines, total }) {
     if (settlement) { setSettlementModalOpen(false); return }
     const now = new Date()
+    const today = now.toISOString().slice(0, 10)
     const settlementId = nextSettlementId()
     addSettlement({
       id: settlementId,
@@ -4415,6 +4691,10 @@ export default function CustomerDetail() {
       generatedAt: now.toISOString(),
       generatedBy: 'Admin User',
     })
+    const heldAmount = getDepositHeldAmount(id)
+    if (heldAmount > 0) {
+      adjustDeposit(id, { amount: heldAmount, date: today, notes: `Adjusted via final settlement ${settlementId}` })
+    }
     logAudit({ module: 'Customers', action: 'Edit', details: `Final settlement ${settlementId} generated for customer ${id} — ${total >= 0 ? 'due' : 'refund'} ₹${Math.abs(total).toLocaleString('en-IN')}`, customerId: id })
     setSettlementModalOpen(false)
   }
