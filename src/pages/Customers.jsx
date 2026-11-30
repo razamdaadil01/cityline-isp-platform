@@ -2,13 +2,16 @@ import { useState, useMemo, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   UserPlus, Download, Filter, ChevronLeft, ChevronRight,
-  Search, X, ChevronDown, Users, Eye, Edit2, RefreshCw,
+  Search, X, ChevronDown, Users, Eye, Edit2, RefreshCw, MessageSquare, BellOff, AlertTriangle, CheckCircle,
 } from 'lucide-react'
 import RowActionMenu from '../components/common/RowActionMenu'
 import Button from '../components/ui/Button'
 import Badge from '../components/ui/Badge'
+import Modal from '../components/ui/Modal'
+import { FormField, Textarea } from '../components/ui/FormInputs'
 import ColumnManager, { useColumnPrefs } from '../components/table/ColumnManager'
 import { getAllCustomers, subscribeCustomers, effectiveStatus } from '../data/customersData'
+import { logAudit } from '../data/auditLogStore'
 import { exportCsv } from '../utils/csvExport'
 
 // Customer List table's Show/Hide Columns default set. Customer Name is
@@ -160,13 +163,16 @@ export default function Customers() {
   const [filterExpTo,     setFilterExpTo]     = useState('')
   const [filterDueFrom,   setFilterDueFrom]   = useState('')
   const [filterDueTo,     setFilterDueTo]     = useState('')
+  const [filterDnd,       setFilterDnd]       = useState('')
+  const [bulkSmsOpen,     setBulkSmsOpen]     = useState(false)
+  const [bulkSmsMessage,  setBulkSmsMessage]  = useState('')
 
   // Drawer state (draft — only applied on "Apply Filters")
   const EMPTY_DRAFT = {
     service: '', zone: '', area: '', network: '', locality: '', branch: '',
     sales: '', engineer: '', partner: '', custType: '', pipeline: '',
     online: '', plan: '', regFrom: '', regTo: '', expFrom: '', expTo: '',
-    dueFrom: '', dueTo: '',
+    dueFrom: '', dueTo: '', dnd: '',
   }
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [draft,      setDraft]      = useState(EMPTY_DRAFT)
@@ -178,7 +184,7 @@ export default function Customers() {
       engineer: filterEngineer, partner: filterPartner, custType: filterCustType,
       pipeline: filterPipeline, online: filterOnline, plan: filterPlan,
       regFrom: filterRegFrom, regTo: filterRegTo, expFrom: filterExpFrom,
-      expTo: filterExpTo, dueFrom: filterDueFrom, dueTo: filterDueTo,
+      expTo: filterExpTo, dueFrom: filterDueFrom, dueTo: filterDueTo, dnd: filterDnd,
     })
     setDrawerOpen(true)
   }
@@ -193,7 +199,7 @@ export default function Customers() {
     setFilterPlan(draft.plan);         setFilterRegFrom(draft.regFrom);
     setFilterRegTo(draft.regTo);       setFilterExpFrom(draft.expFrom);
     setFilterExpTo(draft.expTo);       setFilterDueFrom(draft.dueFrom);
-    setFilterDueTo(draft.dueTo);
+    setFilterDueTo(draft.dueTo);       setFilterDnd(draft.dnd);
     setPage(1)
     setDrawerOpen(false)
   }
@@ -216,10 +222,12 @@ export default function Customers() {
       if (filterExpTo    && c.expiry  >  filterExpTo)             return false
       if (filterPipeline && filterPipeline === 'Residential' && !c.id.startsWith('RES')) return false
       if (filterPipeline && filterPipeline === 'Enterprise'  && !c.id.startsWith('ENT')) return false
+      if (filterDnd === 'DND On'  && !c.dnd?.enabled) return false
+      if (filterDnd === 'DND Off' && c.dnd?.enabled)  return false
       return true
     })
   }, [customers, search, statusTab, filterService, filterZone, filterArea, filterNetwork,
-      filterPlan, filterExpFrom, filterExpTo, filterPipeline])
+      filterPlan, filterExpFrom, filterExpTo, filterPipeline, filterDnd])
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE))
   const paginated  = filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE)
@@ -249,6 +257,7 @@ export default function Customers() {
     setFilterPartner(''); setFilterCustType(''); setFilterPipeline(''); setFilterOnline('')
     setFilterPlan(''); setFilterRegFrom(''); setFilterRegTo('')
     setFilterExpFrom(''); setFilterExpTo(''); setFilterDueFrom(''); setFilterDueTo('')
+    setFilterDnd('')
     setPage(1)
   }
 
@@ -257,6 +266,7 @@ export default function Customers() {
     filterLocality, filterBranch, filterSales, filterEngineer, filterPartner,
     filterCustType, filterPipeline, filterOnline, filterPlan,
     filterRegFrom, filterRegTo, filterExpFrom, filterExpTo, filterDueFrom, filterDueTo,
+    filterDnd,
   ].filter(Boolean).length
 
   const statusCounts = useMemo(() => {
@@ -322,9 +332,14 @@ export default function Customers() {
         </div>
         <div className="flex gap-2">
           {selected.size > 0 && (
-            <Button variant="secondary" size="sm" icon={<Download size={14} />} onClick={handleExportSelected}>
-              Export ({selected.size})
-            </Button>
+            <>
+              <Button variant="secondary" size="sm" icon={<Download size={14} />} onClick={handleExportSelected}>
+                Export ({selected.size})
+              </Button>
+              <Button variant="secondary" size="sm" icon={<MessageSquare size={14} />} onClick={() => { setBulkSmsMessage(''); setBulkSmsOpen(true) }}>
+                Send SMS ({selected.size})
+              </Button>
+            </>
           )}
           {selected.size === 0 && (
             <Button variant="secondary" size="sm" icon={<Download size={14} />} onClick={handleExportAll}>Export</Button>
@@ -539,6 +554,19 @@ export default function Customers() {
             </div>
 
             <div>
+              <label className="block text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">DND Status</label>
+              <div className="flex gap-4">
+                {['', 'DND On', 'DND Off'].map(v => (
+                  <label key={v} className="flex items-center gap-1.5 cursor-pointer">
+                    <input type="radio" name="draft-dnd" value={v} checked={draft.dnd === v}
+                      onChange={() => d('dnd', v)} className="accent-purple-600" />
+                    <span className="text-sm text-gray-700">{v || 'All'}</span>
+                  </label>
+                ))}
+              </div>
+            </div>
+
+            <div>
               <label className="block text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">Package Name</label>
               <div className="relative">
                 <select value={draft.plan} onChange={e => d('plan', e.target.value)}
@@ -745,6 +773,50 @@ export default function Customers() {
           </div>
         </div>
       </div>
+
+      {bulkSmsOpen && (() => {
+        const selectedCustomers = customers.filter(c => selected.has(c.id))
+        const dndSkipped = selectedCustomers.filter(c => c.dnd?.enabled)
+        const toSend = selectedCustomers.filter(c => !c.dnd?.enabled)
+        return (
+          <Modal isOpen title={`Send SMS to ${selectedCustomers.length} customer${selectedCustomers.length !== 1 ? 's' : ''}`} onClose={() => setBulkSmsOpen(false)}>
+            <div className="space-y-4">
+              {dndSkipped.length > 0 && (
+                <div className="flex items-start gap-2 p-3 bg-red-50 border border-red-200 rounded-lg">
+                  <BellOff size={14} className="text-red-500 shrink-0 mt-0.5" />
+                  <p className="text-xs text-red-700">
+                    {dndSkipped.length} customer{dndSkipped.length !== 1 ? 's' : ''} skipped (DND) — only {toSend.length} will receive this message.
+                  </p>
+                </div>
+              )}
+              {toSend.length === 0 && (
+                <div className="flex items-center gap-2 p-3 bg-amber-50 border border-amber-200 rounded-lg">
+                  <AlertTriangle size={14} className="text-amber-500 shrink-0" />
+                  <p className="text-xs text-amber-700">All selected customers are on DND. No messages can be sent.</p>
+                </div>
+              )}
+              <FormField label="Message" required>
+                <Textarea rows={4} placeholder="Type a message…" value={bulkSmsMessage} onChange={e => setBulkSmsMessage(e.target.value)} />
+              </FormField>
+              <div className="flex justify-end gap-2 pt-1">
+                <Button variant="secondary" size="sm" onClick={() => setBulkSmsOpen(false)}>Cancel</Button>
+                <Button size="sm" disabled={!bulkSmsMessage.trim() || toSend.length === 0}
+                  onClick={() => {
+                    const preview = bulkSmsMessage.trim().length > 80 ? bulkSmsMessage.trim().slice(0, 80) + '…' : bulkSmsMessage.trim()
+                    toSend.forEach(c => logAudit({ module: 'Customers', action: 'Edit', details: `Bulk SMS sent to ${c.phone} for customer ${c.id}: ${preview}`, customerId: c.id }))
+                    if (dndSkipped.length > 0) {
+                      dndSkipped.forEach(c => logAudit({ module: 'Customers', action: 'Edit', details: `Bulk SMS skipped (DND) for ${c.id}`, customerId: c.id }))
+                    }
+                    setBulkSmsOpen(false)
+                  }}
+                >
+                  Send to {toSend.length}
+                </Button>
+              </div>
+            </div>
+          </Modal>
+        )
+      })()}
 
     </div>
   )
