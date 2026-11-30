@@ -400,7 +400,7 @@ export default function NetworkHierarchySite() {
 
       {/* Add Location modal */}
       {showAddLoc && (
-        <Modal title="Add Location" onClose={closeAddLoc} size="sm">
+        <Modal isOpen title="Add Location" onClose={closeAddLoc} size="sm">
           <div className="space-y-4">
             <div>
               <label className="block text-xs font-semibold text-gray-700 mb-1">Name <span className="text-red-500">*</span></label>
@@ -451,7 +451,7 @@ export default function NetworkHierarchySite() {
 
       {/* Add OLT modal */}
       {showAddOLT && (
-        <Modal title="Add OLT" onClose={closeAddOLT} size="sm">
+        <Modal isOpen title="Add OLT" onClose={closeAddOLT} size="sm">
           <div className="space-y-4">
             <div>
               <label className="block text-xs font-semibold text-gray-700 mb-1">Name <span className="text-red-500">*</span></label>
