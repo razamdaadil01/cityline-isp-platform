@@ -23,6 +23,7 @@ import {
   getCategoryStatus, saveCategoryStatus, subscribeCategoryStatus,
 } from '../data/ticketsStore'
 import { getOutageDetectionSettings, saveOutageDetectionSettings } from '../data/outagesStore'
+import { getBillingSettings, saveBillingSettings, subscribeBillingSettings } from '../data/billingSettingsStore'
 import { getCleaningIntervalDays, saveCleaningIntervalDays } from '../data/popAlertsStore'
 import {
   getCustomerTypes, getCustomerType, subscribeCustomerTypes, setCustomerTypeStatus,
@@ -569,8 +570,27 @@ function GeneralTab() {
 }
 
 function BillingTab() {
+  const [billingSettings, setBillingSettings] = useState(() => getBillingSettings())
+  const [gracePeriod, setGracePeriod] = useState(() => getBillingSettings().gracePeriodDays)
+  const [graceToast, setGraceToast] = useState(false)
+
+  useEffect(() => {
+    return subscribeBillingSettings(s => { setBillingSettings(s); setGracePeriod(s.gracePeriodDays) })
+  }, [])
+
+  function handleSaveBillingSettings() {
+    saveBillingSettings({ gracePeriodDays: Number(gracePeriod) })
+    setGraceToast(true)
+    setTimeout(() => setGraceToast(false), 2500)
+  }
+
   return (
     <div className="space-y-5">
+      {graceToast && (
+        <div className="fixed bottom-6 right-6 z-50 flex items-center gap-2 bg-emerald-600 text-white text-sm font-medium px-4 py-2.5 rounded-xl shadow-lg">
+          <Check size={15} /> Billing settings saved
+        </div>
+      )}
       <h2 className="text-base font-semibold text-gray-900 pb-4 border-b border-surface-border">Billing Configuration</h2>
       <div className="grid grid-cols-2 gap-4">
         {/* Invoice numbering moved to Company/Entity level — see
@@ -597,6 +617,18 @@ function BillingTab() {
             <option value="stripe">Stripe</option>
           </Select>
         </FormField>
+        <FormField
+          label="Grace Period (days)"
+          hint="Days after expiry / due date before the connection is suspended."
+        >
+          <Input
+            type="number"
+            min="0"
+            max="30"
+            value={gracePeriod}
+            onChange={e => setGracePeriod(e.target.value)}
+          />
+        </FormField>
       </div>
       <FormField label="Invoice Footer Note">
         <Textarea rows={2} defaultValue="Thank you for choosing Cityline Networks. For support, call 022-4567-8900." />
@@ -619,7 +651,7 @@ function BillingTab() {
       </div>
       <div className="pt-4 border-t border-surface-border flex justify-end gap-3">
         <Button variant="secondary" size="sm">Cancel</Button>
-        <Button size="sm" icon={<Save size={14} />}>Save Changes</Button>
+        <Button size="sm" icon={<Save size={14} />} onClick={handleSaveBillingSettings}>Save Changes</Button>
       </div>
     </div>
   )

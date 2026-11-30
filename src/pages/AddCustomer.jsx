@@ -53,6 +53,7 @@ const INIT_FORM = {
   storeId: '', partnerId: '',
   planId: '', installDate: '', staticIp: false, routerModel: '',
   aadhaarNo: '', aadhaarVerified: false, panNo: '',
+  billingType: 'Prepaid', advanceMonths: 6,
 }
 
 // ── Sub-components ────────────────────────────────────────────────────────────
@@ -295,6 +296,8 @@ export default function AddCustomer() {
         registrationDate: displayDate,
         remark: form.poNumber ? `PO Number: ${form.poNumber}` : '',
       },
+      billingType: form.billingType,
+      ...(form.billingType === 'Advance' ? { advanceMonths: form.advanceMonths } : {}),
       createdOn: displayDate,
     }
 
@@ -715,6 +718,23 @@ export default function AddCustomer() {
                     </div>
                   </button>
                 ))}
+              </div>
+
+              <div className="grid grid-cols-2 gap-4 pt-1">
+                <FormField label="Billing Type">
+                  <Select value={form.billingType} onChange={e => set('billingType', e.target.value)}>
+                    <option value="Prepaid">Prepaid</option>
+                    <option value="Postpaid">Postpaid</option>
+                    <option value="Advance">Advance</option>
+                  </Select>
+                </FormField>
+                {form.billingType === 'Advance' && (
+                  <FormField label="Advance Months">
+                    <Select value={form.advanceMonths} onChange={e => set('advanceMonths', Number(e.target.value))}>
+                      {[3, 6, 12].map(m => <option key={m} value={m}>{m} months</option>)}
+                    </Select>
+                  </FormField>
+                )}
               </div>
 
               <div className="grid grid-cols-3 gap-4 pt-1">
