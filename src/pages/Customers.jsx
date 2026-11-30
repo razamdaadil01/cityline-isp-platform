@@ -644,7 +644,7 @@ export default function Customers() {
                     onClick={() => navigate(`/customers/${c.id}`)}
                     className={`cursor-pointer transition-colors hover:bg-blue-50/40 ${isSelected ? 'bg-brand-blue/5' : ''}`}
                   >
-                    <td className="px-4 py-3" onClick={e => { e.stopPropagation(); toggleRow(c.id) }}>
+                    <td className="px-4 py-3" onClick={e => e.stopPropagation()}>
                       <input
                         type="checkbox"
                         checked={isSelected}
