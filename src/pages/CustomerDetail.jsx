@@ -205,6 +205,8 @@ function makeCustomerFromBase(id) {
     billingType: base.billingType ?? 'Prepaid',
     advanceMonths: base.advanceMonths ?? null,
     advancePaidUntil: base.advancePaidUntil ?? null,
+    autoRenew: base.autoRenew ?? (base.billingType !== 'Postpaid'),
+    creditBalance: base.creditBalance ?? 0,
     notes: base.notes ?? '',
     notesArray: base.notesArray ?? [],
     selectedPackage: base.selectedPackage ?? null,
@@ -1304,8 +1306,17 @@ function PackagesTab({ customer }) {
   const [localBillingType, setLocalBillingType] = useState(customer.billingType ?? 'Prepaid')
   const [localAdvanceMonths, setLocalAdvanceMonths] = useState(customer.advanceMonths ?? null)
   const [localAdvancePaidUntil, setLocalAdvancePaidUntil] = useState(customer.advancePaidUntil ?? null)
+  const [localAutoRenew, setLocalAutoRenew] = useState(customer.autoRenew ?? (customer.billingType !== 'Postpaid'))
 
   useEffect(() => subscribeBillingSettings(setBillingSettings), [])
+
+  useEffect(() => {
+    setLocalBillingType(customer.billingType ?? 'Prepaid')
+    setLocalAdvanceMonths(customer.advanceMonths ?? null)
+    setLocalAdvancePaidUntil(customer.advancePaidUntil ?? null)
+    setLocalAutoRenew(customer.autoRenew ?? (customer.billingType !== 'Postpaid'))
+    setBillingTypeDraft({ type: customer.billingType ?? 'Prepaid', effectiveDate: new Date().toISOString().slice(0, 10), reason: '' })
+  }, [customer.id])
 
   function handleSaveBillingType() {
     if (!billingTypeDraft.reason.trim()) return
@@ -1329,6 +1340,19 @@ function PackagesTab({ customer }) {
     })
     setBillingTypeModalOpen(false)
     setBillingTypeToast(`Billing type updated to ${billingTypeDraft.type}.`)
+    setTimeout(() => setBillingTypeToast(null), 3000)
+  }
+
+  function handleToggleAutoRenew() {
+    const newVal = !localAutoRenew
+    setLocalAutoRenew(newVal)
+    updateCustomer(customer.id, { autoRenew: newVal })
+    logAudit({
+      module: 'Customers', action: 'Edit',
+      details: `Auto-renew ${newVal ? 'enabled' : 'disabled'} for customer ${customer.id}`,
+      customerId: customer.id,
+    })
+    setBillingTypeToast(`Auto-renew ${newVal ? 'enabled' : 'disabled'}.`)
     setTimeout(() => setBillingTypeToast(null), 3000)
   }
 
@@ -1607,6 +1631,21 @@ function PackagesTab({ customer }) {
           <div className="mt-3 flex items-center gap-2 text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
             <CalendarClock size={13} className="shrink-0" />
             Grace period over — connection may be suspended.
+          </div>
+        )}
+        {localBillingType !== 'Postpaid' && (
+          <div className="mt-3 flex items-center justify-between pt-3 border-t border-surface-border">
+            <div>
+              <p className="text-sm font-medium text-gray-800">Auto-renew</p>
+              <p className="text-xs text-gray-500">Automatically process renewal when plan expires</p>
+            </div>
+            <button
+              type="button"
+              onClick={handleToggleAutoRenew}
+              className={`shrink-0 relative w-10 h-5 rounded-full transition-colors duration-200 focus:outline-none focus:ring-2 focus:ring-offset-1 ${localAutoRenew ? 'bg-brand-blue focus:ring-brand-blue' : 'bg-gray-200 focus:ring-brand-blue'}`}
+            >
+              <span className={`absolute top-0.5 left-0.5 w-4 h-4 bg-white rounded-full shadow transition-transform duration-200 ${localAutoRenew ? 'translate-x-5' : 'translate-x-0'}`} />
+            </button>
           </div>
         )}
       </Card>

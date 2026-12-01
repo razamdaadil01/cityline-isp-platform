@@ -223,6 +223,15 @@ let _invoices = [
     date: '08 Sep 2026', issueDate: '2026-09-08', dueDate: '2026-09-15',
     lines: [{ description: 'FTTH 500Mbps', quantity: 1, unitPrice: 2541.52, amount: 2541.52, hsnSac: '998422' }],
     taxableAmount: 2541.52, cgst: 228.74, sgst: 228.74, igst: 0, amount: 2999, totalAmount: 2999, status: 'paid' },
+  // ── RES-2026-0002 (Priya Sharma — FTTB 50Mbps, ₹599/mo) — overdue ────────
+  // Seed for "Adjust Against Dues" demo: Priya has a Held security deposit
+  // (DEP-2024-0001, ₹500) and this unpaid invoice, so the adjustment can be
+  // demonstrated without first walking through the invoice creation flow.
+  { no: 'INV-2026-1032', customerId: 'RES-2026-0002', entityId: 1, packageId: 'BWP-004',
+    pkg: 'FTTB 50Mbps', packageName: 'FTTB 50Mbps',
+    date: '15 Oct 2026', issueDate: '2026-10-15', dueDate: '2026-10-22',
+    lines: [{ description: 'FTTB 50Mbps', quantity: 1, unitPrice: 507.63, amount: 507.63, hsnSac: '998422' }],
+    taxableAmount: 507.63, cgst: 45.69, sgst: 45.69, igst: 0, amount: 599, totalAmount: 599, status: 'pending' },
 ]
 const _listeners = []
 
