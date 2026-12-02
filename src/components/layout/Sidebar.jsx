@@ -50,6 +50,7 @@ import {
   GitBranch,
   Bell,
   MessageSquare,
+  Target,
 } from 'lucide-react'
 
 const NAV_ITEMS = [
@@ -148,10 +149,11 @@ const NAV_ITEMS = [
       { label: 'General Settings',    icon: Settings,  to: '/settings',                   exact: true },
       { label: 'Notification Settings', icon: Bell,         to: '/notification-settings' },
       { label: 'Message Templates',    icon: FileText,     to: '/settings/message-templates' },
-      { label: 'Automation Rules',     icon: Zap,           to: '/automation-rules' },
-      { label: 'Form Templates',       icon: ClipboardList, to: '/form-templates' },
-      { label: 'Broadcast History',    icon: BarChart2,    to: '/broadcasts' },
-      { label: 'Message Log',          icon: MessageSquare, to: '/messages' },
+      { label: 'Automation Rules',          icon: Zap,           to: '/automation-rules' },
+      { label: 'Form Templates',            icon: ClipboardList, to: '/form-templates' },
+      { label: 'Broadcast History',         icon: BarChart2,    to: '/broadcasts' },
+      { label: 'Message Log',               icon: MessageSquare, to: '/messages' },
+      { label: 'Sales Targets & Incentives',icon: Target,        to: '/settings/sales-targets' },
     ],
   },
 ]
