@@ -4770,10 +4770,13 @@ export default function CustomerDetail() {
     return subscribeSettlements(() => setSettlement(getSettlementByCustomerId(id)))
   }, [id])
 
-  const [outstandingTotal, setOutstandingTotal] = useState(() => getOutstandingTotal(id))
+  const [outstandingTotal, setOutstandingTotal] = useState(() => computeCustomerLedger(id).outstanding)
   useEffect(() => {
-    setOutstandingTotal(getOutstandingTotal(id))
-    return subscribeInvoices(() => setOutstandingTotal(getOutstandingTotal(id)))
+    const recompute = () => setOutstandingTotal(computeCustomerLedger(id).outstanding)
+    recompute()
+    const unsubInv = subscribeInvoices(recompute)
+    const unsubPay = subscribePayments(recompute)
+    return () => { unsubInv(); unsubPay() }
   }, [id])
 
   const recoveryResolved = !!existingRecovery && RECOVERY_TERMINAL_STATUSES.includes(existingRecovery.status)
