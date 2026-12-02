@@ -906,6 +906,7 @@ export default function Customers() {
             channel:        bulkMsgChannel,
             templateId:     selectedTmpl?.id ?? null,
             templateName:   selectedTmpl?.name ?? 'Custom',
+            messageType:    selectedTmpl?.messageType ?? null,
             message:        text,
             recipients,
             skippedDnd:     dndSkipped.length,

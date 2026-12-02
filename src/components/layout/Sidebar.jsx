@@ -147,6 +147,7 @@ const NAV_ITEMS = [
       { label: 'General Settings',    icon: Settings,  to: '/settings',                   exact: true },
       { label: 'Notification Settings', icon: Bell,    to: '/notification-settings' },
       { label: 'Message Templates',   icon: FileText,  to: '/settings/message-templates' },
+      { label: 'Broadcast History',   icon: BarChart2, to: '/broadcasts' },
     ],
   },
 ]

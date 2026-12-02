@@ -159,6 +159,15 @@ const _RAW = [
     body: '{company_name}: Service outage reported in your area. Our team is working on it. Expected restoration: {due_date}.' },
   { eventKey: 'custom', name: 'Outage Update',      channel: 'WhatsApp', messageType: 'Transactional',
     body: '*{company_name}* ⚠️ Outage Update\n\nA service outage has been reported in your area. Our team is actively working to resolve it.\n\n⏰ Expected restoration: {due_date}\n\nApologies for the inconvenience.' },
+  { eventKey: 'custom', name: 'Festive Offer',      channel: 'Email',    messageType: 'Promotional',
+    subject: '🎉 Festive Special Offer — Upgrade Your Plan Today',
+    body: 'Dear {customer_name},\n\nWe have an exclusive festive offer for you! Upgrade to our premium plans at special rates this season.\n\nThis is a limited time offer. Call 022-4567-8900 to know more.\n\nRegards,\n{company_name}' },
+  { eventKey: 'custom', name: 'Planned Maintenance', channel: 'Email',   messageType: 'Transactional',
+    subject: 'Scheduled Maintenance Notice — {company_name}',
+    body: 'Dear {customer_name},\n\nWe would like to inform you of a scheduled maintenance on {due_date}. A brief service interruption may occur.\n\nWe apologize for any inconvenience.\n\nRegards,\n{company_name}' },
+  { eventKey: 'custom', name: 'Outage Update',      channel: 'Email',    messageType: 'Transactional',
+    subject: 'Service Outage Update — {company_name}',
+    body: 'Dear {customer_name},\n\nA service outage has been reported in your area. Our team is actively working to resolve it.\n\nExpected restoration: {due_date}\n\nWe sincerely apologize for the inconvenience.\n\nRegards,\n{company_name}' },
 ]
 
 let _nextId = 1
