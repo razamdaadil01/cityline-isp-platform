@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react'
 import { MessageSquare, X, Search } from 'lucide-react'
 import Modal from '../components/ui/Modal'
 import { getMessageLog, subscribeMessageLog } from '../data/messageLogStore'
+import { EVENT_LABELS, eventLabel } from '../data/eventLabels'
 
 const CHANNEL_COLOR = {
   SMS: 'bg-blue-100 text-blue-700',
@@ -26,11 +27,12 @@ const SOURCE_COLOR = {
 export default function MessageLog() {
   const [log, setLog] = useState(getMessageLog)
   const [selected, setSelected] = useState(null)
-  const [filters, setFilters] = useState({ channel: '', source: '', status: '', from: '', to: '' })
+  const [filters, setFilters] = useState({ event: '', channel: '', source: '', status: '', from: '', to: '' })
 
   useEffect(() => subscribeMessageLog(setLog), [])
 
   const filtered = log.filter(m => {
+    if (filters.event && m.eventKey !== filters.event) return false
     if (filters.channel && m.channel !== filters.channel) return false
     if (filters.source && m.source !== filters.source) return false
     if (filters.status && m.status !== filters.status) return false
@@ -51,7 +53,17 @@ export default function MessageLog() {
 
       {/* Filters */}
       <div className="bg-white rounded-xl border border-gray-200 p-4">
-        <div className="grid grid-cols-5 gap-3">
+        <div className="grid grid-cols-3 gap-3 mb-3">
+          <select
+            value={filters.event}
+            onChange={e => setFilters(f => ({ ...f, event: e.target.value }))}
+            className="border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#0A8DCD]/30"
+          >
+            <option value="">All Events</option>
+            {Object.entries(EVENT_LABELS).map(([k, v]) => (
+              <option key={k} value={k}>{v}</option>
+            ))}
+          </select>
           <select
             value={filters.channel}
             onChange={e => setFilters(f => ({ ...f, channel: e.target.value }))}
@@ -124,7 +136,7 @@ export default function MessageLog() {
                   <div className="font-medium text-gray-900">{m.customerName}</div>
                   <div className="text-xs text-gray-400 font-mono">{m.customerId}</div>
                 </td>
-                <td className="px-4 py-3 font-mono text-xs text-gray-600">{m.eventKey}</td>
+                <td className="px-4 py-3 text-gray-600 text-xs">{eventLabel(m.eventKey)}</td>
                 <td className="px-4 py-3">
                   <span className={`inline-flex items-center px-2 py-0.5 rounded text-xs font-medium ${CHANNEL_COLOR[m.channel] ?? 'bg-gray-100 text-gray-700'}`}>
                     {m.channel}
@@ -157,7 +169,7 @@ export default function MessageLog() {
               <div><span className="text-gray-500">Time (IST):</span> <span className="font-mono">{selected.time}</span></div>
               <div><span className="text-gray-500">ID:</span> <span className="font-mono">{selected.id}</span></div>
               <div><span className="text-gray-500">Customer:</span> {selected.customerName} <span className="text-gray-400 font-mono text-xs">({selected.customerId})</span></div>
-              <div><span className="text-gray-500">Event:</span> <span className="font-mono">{selected.eventKey}</span></div>
+              <div><span className="text-gray-500">Event:</span> {eventLabel(selected.eventKey)}</div>
               <div>
                 <span className="text-gray-500">Channel:</span>{' '}
                 <span className={`inline-flex items-center px-2 py-0.5 rounded text-xs font-medium ${CHANNEL_COLOR[selected.channel] ?? 'bg-gray-100 text-gray-700'}`}>{selected.channel}</span>
