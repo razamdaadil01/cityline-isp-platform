@@ -10,6 +10,8 @@ import {
   updateInstallationStatus, FIELD_ENGINEERS, INSTALLATION_TEAMS,
 } from '../data/installationsStore'
 import { logAudit } from '../data/auditLogStore'
+import { getAllCustomers } from '../data/customersData'
+import { dispatchNotification } from '../utils/notificationDispatch'
 import Button from '../components/ui/Button'
 import Modal from '../components/ui/Modal'
 import Card, { CardHeader } from '../components/ui/Card'
@@ -910,6 +912,8 @@ export default function InstallationDetail() {
           } else {
             logAudit({ module: 'Installations', action: 'Edit', details: `Installation ${inst.id} team assigned: ${updated.assignedTeam} — Engineers: ${updated.engineerName}` })
           }
+          const instCustomer = getAllCustomers().find(c => c.id === inst.customerId)
+          if (instCustomer) dispatchNotification('engineerTaskAssigned', instCustomer, { engineer: updated.engineerName ?? '', team: updated.assignedTeam ?? '' }, 'Trigger')
           save(updated)
           setAssignOpen(false)
         }} />

@@ -9,6 +9,7 @@ import { FormField, Input, Select, Textarea } from '../components/ui/FormInputs'
 import Badge from '../components/ui/Badge'
 import { addCustomer, getNextCustomerId } from '../data/customersData'
 import { logAudit } from '../data/auditLogStore'
+import { dispatchNotification } from '../utils/notificationDispatch'
 import { computeExpiry } from '../utils/customerUtils'
 import hierarchyStore from '../data/hierarchyStore'
 import { getStores } from '../data/storeStore'
@@ -303,6 +304,7 @@ export default function AddCustomer() {
 
     addCustomer(newCustomer)
     logAudit({ module: 'Customers', action: 'Create', details: `Customer ${newCustomer.id} (${fullName}) created via Add Customer wizard` })
+    dispatchNotification('newConnectionActivated', newCustomer, { plan: newCustomer.plan ?? '' }, 'Trigger')
     setCustomerId(newCustomer.id)
     setCafNo(caf)
     setSubmitted(true)

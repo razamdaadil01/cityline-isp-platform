@@ -137,7 +137,7 @@ export function subscribeBroadcasts(fn) {
 export function addBroadcast({ channel, templateId, templateName, messageType, message, recipients, skippedDnd, skippedNoEmail, sentBy }) {
   const record = {
     id: `BC-${String(_nextSeq++).padStart(4, '0')}`,
-    date: new Date().toISOString().replace('T', ' ').slice(0, 19),
+    date: new Date(Date.now() + 5.5 * 60 * 60 * 1000).toISOString().replace('T', ' ').slice(0, 19),
     channel,
     templateId: templateId ?? null,
     templateName: templateName ?? 'Custom',

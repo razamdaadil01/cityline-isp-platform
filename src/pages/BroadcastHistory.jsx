@@ -22,12 +22,14 @@ export default function BroadcastHistory() {
 
   useEffect(() => subscribeBroadcasts(setBroadcasts), [])
 
-  const filtered = broadcasts.filter(b => {
-    if (filterChannel && b.channel !== filterChannel) return false
-    if (filterFrom && b.date < filterFrom) return false
-    if (filterTo   && b.date > filterTo + ' 23:59:59') return false
-    return true
-  })
+  const filtered = broadcasts
+    .filter(b => {
+      if (filterChannel && b.channel !== filterChannel) return false
+      if (filterFrom && b.date < filterFrom) return false
+      if (filterTo   && b.date > filterTo + ' 23:59:59') return false
+      return true
+    })
+    .sort((a, b) => b.date.localeCompare(a.date))
 
   return (
     <div className="p-6 max-w-7xl mx-auto space-y-6">

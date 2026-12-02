@@ -55,6 +55,7 @@ import { canSend } from '../utils/dndUtils'
 import { getTemplatesForChannel } from '../data/notificationTemplatesStore'
 import { render as renderTemplate } from '../utils/templateRender'
 import { renewSubscription, changePlan } from '../utils/subscriptionUtils'
+import { dispatchNotification } from '../utils/notificationDispatch'
 import { getTr069DeviceByCustomerId } from '../data/tr069Store'
 import {
   LineChart, Line, XAxis, YAxis, ResponsiveContainer, ReferenceLine, Tooltip as RechartTooltip,
@@ -1641,6 +1642,9 @@ function PackagesTab({ customer }) {
     const newPlan = getPlans().find(p => p.id === modifyPlanId)
     const tenureDays = newPlan?.tenures?.[0]?.days || sub?.tenureDays || 30
     const result = changePlan(customer.id, { newPackageId: modifyPlanId, tenureDays })
+    if (result?.success !== false) {
+      dispatchNotification('planChanged', customer, { plan: newPlan?.name ?? '' }, 'Trigger')
+    }
     setModifyResult(result)
   }
 
@@ -5019,6 +5023,7 @@ export default function CustomerDetail() {
     updateCustomer(id, { status: 'active' })
     setStatusOverride('active')
     logAudit({ module: 'Customers', action: 'Edit', details: `Customer ${id} reactivated (Suspended → Active)`, customerId: id })
+    dispatchNotification('serviceRestored', customer, {}, 'Trigger')
     setReactivateModalOpen(false)
   }
 
@@ -5130,6 +5135,7 @@ export default function CustomerDetail() {
     })
     setStatusOverride('active')
     logAudit({ module: 'Customers', action: 'Edit', details: `Customer ${id} activated (Pending Activation → Active)`, customerId: id })
+    dispatchNotification('newConnectionActivated', customer, { plan: activatingPkg?.name ?? customer.plan ?? '' }, 'Trigger')
     setActivationModalOpen(false)
     setActivationSuccessData({
       customerId: id,
@@ -5164,6 +5170,7 @@ export default function CustomerDetail() {
       updateCustomer(id, { status: 'suspended' })
       setStatusOverride('suspended')
       logAudit({ module: 'Customers', action: 'Edit', details: `Customer ${id} suspended — reason: ${reason}`, customerId: id })
+      dispatchNotification('serviceSuspended', customer, {}, 'Trigger')
     } else if (statusModal === 'inactive') {
       updateCustomer(id, { status: 'inactive' })
       setStatusOverride('inactive')

@@ -17,6 +17,7 @@ import {
   AGENTS, TECHNICIANS, CLOSED_STATUSES, getSupportSettings, subscribeSupportSettings,
 } from '../data/ticketsStore'
 import { findActiveOutageForArea } from '../data/outagesStore'
+import { dispatchNotification } from '../utils/notificationDispatch'
 
 const CURRENT_USER = 'Admin User'
 
@@ -346,6 +347,9 @@ export default function TicketCreate() {
     }
 
     const saved = saveTicket(ticket)
+    if (selectedCustomer) {
+      dispatchNotification('ticketCreated', selectedCustomer, { ticket_id: saved.id, category, description: description.trim() }, 'Trigger')
+    }
     navigate(`/support/tickets/${saved.id}/documents`)
   }
 

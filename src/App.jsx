@@ -134,6 +134,10 @@ import BandwidthMonitoring from './pages/BandwidthMonitoring'
 import NotificationSettings from './pages/NotificationSettings'
 import MessageTemplates from './pages/MessageTemplates'
 import BroadcastHistory from './pages/BroadcastHistory'
+import MessageLog from './pages/MessageLog'
+import AutomationRules from './pages/AutomationRules'
+import FormTemplates from './pages/FormTemplates'
+import FormSubmit from './pages/FormSubmit'
 import UserManagement from './pages/UserManagement'
 import UserAdd from './pages/UserAdd'
 import UserEdit from './pages/UserEdit'
@@ -332,6 +336,9 @@ export default function App() {
           <Route path="/notification-settings" element={<NotificationSettings />} />
           <Route path="/settings/message-templates" element={<MessageTemplates />} />
           <Route path="/broadcasts" element={<BroadcastHistory />} />
+          <Route path="/messages" element={<MessageLog />} />
+          <Route path="/automation-rules" element={<AutomationRules />} />
+          <Route path="/form-templates" element={<FormTemplates />} />
           <Route path="/notifications" element={<Navigate to="/settings?section=general" replace />} />
           <Route path="/resellers" element={<Resellers />} />
           <Route path="/resellers/:id" element={<ResellerDetail />} />
@@ -343,6 +350,7 @@ export default function App() {
           <Route path="/bandwidth" element={<BandwidthMonitoring />} />
           <Route path="*" element={<NotFoundPage />} />
         </Route>
+        <Route path="/forms/:moduleKey" element={<FormSubmit />} />
       </Routes>
     </BrowserRouter>
   )
