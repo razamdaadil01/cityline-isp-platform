@@ -133,6 +133,7 @@ import AuditLog from './pages/AuditLog'
 import BandwidthMonitoring from './pages/BandwidthMonitoring'
 import NotificationSettings from './pages/NotificationSettings'
 import MessageTemplates from './pages/MessageTemplates'
+import BroadcastHistory from './pages/BroadcastHistory'
 import UserManagement from './pages/UserManagement'
 import UserAdd from './pages/UserAdd'
 import UserEdit from './pages/UserEdit'
@@ -330,6 +331,7 @@ export default function App() {
           <Route path="/settings/area-mapping/sub-locality" element={<AreaMapping />} />
           <Route path="/notification-settings" element={<NotificationSettings />} />
           <Route path="/settings/message-templates" element={<MessageTemplates />} />
+          <Route path="/broadcasts" element={<BroadcastHistory />} />
           <Route path="/notifications" element={<Navigate to="/settings?section=general" replace />} />
           <Route path="/resellers" element={<Resellers />} />
           <Route path="/resellers/:id" element={<ResellerDetail />} />
