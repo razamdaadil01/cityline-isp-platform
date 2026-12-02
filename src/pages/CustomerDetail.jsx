@@ -4770,6 +4770,12 @@ export default function CustomerDetail() {
     return subscribeSettlements(() => setSettlement(getSettlementByCustomerId(id)))
   }, [id])
 
+  const [outstandingTotal, setOutstandingTotal] = useState(() => getOutstandingTotal(id))
+  useEffect(() => {
+    setOutstandingTotal(getOutstandingTotal(id))
+    return subscribeInvoices(() => setOutstandingTotal(getOutstandingTotal(id)))
+  }, [id])
+
   const recoveryResolved = !!existingRecovery && RECOVERY_TERMINAL_STATUSES.includes(existingRecovery.status)
   const canGenerateSettlement = displayStatus === 'Pending Disconnection' && recoveryResolved && !settlement
   const canMarkDisconnected = displayStatus === 'Pending Disconnection' && recoveryResolved && !!settlement
@@ -5173,8 +5179,8 @@ export default function CustomerDetail() {
               {/* Outstanding dues */}
               <div className="text-center px-4 py-2 rounded-lg border border-surface-border bg-surface">
                 <p className="text-xs text-gray-400">Outstanding</p>
-                <p className={`text-base font-bold ${getOutstandingTotal(customer.id) > 0 ? 'text-red-600' : 'text-emerald-600'}`}>
-                  ₹{getOutstandingTotal(customer.id).toLocaleString('en-IN')}
+                <p className={`text-base font-bold ${outstandingTotal > 0 ? 'text-red-600' : 'text-emerald-600'}`}>
+                  ₹{outstandingTotal.toLocaleString('en-IN')}
                 </p>
               </div>
               {/* eKYC */}
