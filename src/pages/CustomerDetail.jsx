@@ -9,14 +9,15 @@ import {
   PackageSearch, Receipt, Lock, UserX, Upload,
   ClipboardList, Users, CheckCircle2, CreditCard, Send, BookOpen,
   Landmark, ArrowDownLeft, ArrowRightLeft, BellOff,
-  CalendarClock, CreditCard as CreditCardIcon,
+  CalendarClock, CreditCard as CreditCardIcon, Award,
 } from 'lucide-react'
 import Badge from '../components/ui/Badge'
 import Button from '../components/ui/Button'
 import Card, { CardHeader } from '../components/ui/Card'
 import Modal from '../components/ui/Modal'
 import { FormField, Input, Select, Textarea } from '../components/ui/FormInputs'
-import { getAllCustomers, updateCustomer, effectiveStatus } from '../data/customersData'
+import { getAllCustomers, subscribeCustomers, updateCustomer, effectiveStatus } from '../data/customersData'
+import { getBadgesForCustomer, subscribeLoyaltyBadges, getLoyaltyBadges, colorFor } from '../data/loyaltyBadgesStore'
 import { exportCsv } from '../utils/csvExport'
 import { computeExpiry, getCustomerSubscription, computeGst } from '../utils/customerUtils'
 import { getPPPoEId, getAppPassword, getCustomerType } from '../data/customerTypes'
@@ -500,6 +501,39 @@ function ProfileTab({ customer: initCustomer, notes, setNotes, onSendSms }) {
   const [profileToast, setProfileToast] = useState(null)
   const [dndModalOpen, setDndModalOpen] = useState(false)
   const [dndDraftReason, setDndDraftReason] = useState('')
+
+  const [loyaltyTick, setLoyaltyTick] = useState(0)
+  useEffect(() => subscribeLoyaltyBadges(() => setLoyaltyTick(t => t + 1)), [])
+  const custBadges = useMemo(() => getBadgesForCustomer(cust), [cust, loyaltyTick])
+
+  const [assignModalOpen, setAssignModalOpen] = useState(false)
+  const [assignForm, setAssignForm] = useState({ badgeId: '', reason: '' })
+  const [removeTarget, setRemoveTarget] = useState(null)
+
+  function handleAssignBadge() {
+    const today = new Date().toISOString().slice(0, 10)
+    const mb = { badgeId: assignForm.badgeId, reason: assignForm.reason.trim(), assignedBy: 'Admin', date: today }
+    const updated = [...(cust.manualBadges ?? []), mb]
+    updateCustomer(cust.id, { manualBadges: updated })
+    setCust(c => ({ ...c, manualBadges: updated }))
+    logAudit({ module: 'Customers', action: 'Edit', details: `Manual badge assigned to ${cust.id}`, customerId: cust.id })
+    setAssignModalOpen(false)
+    setAssignForm({ badgeId: '', reason: '' })
+    showProfileToast('Badge assigned')
+  }
+
+  function handleRemoveBadge() {
+    let found = false
+    const updated = (cust.manualBadges ?? []).filter(mb => {
+      if (!found && mb.badgeId === removeTarget.id && mb.date === removeTarget.date) { found = true; return false }
+      return true
+    })
+    updateCustomer(cust.id, { manualBadges: updated })
+    setCust(c => ({ ...c, manualBadges: updated }))
+    logAudit({ module: 'Customers', action: 'Edit', details: `Manual badge "${removeTarget.name}" removed from ${cust.id}`, customerId: cust.id })
+    setRemoveTarget(null)
+    showProfileToast('Badge removed')
+  }
 
   function showProfileToast(msg, type = 'success') {
     setProfileToast({ msg, type })
@@ -1150,6 +1184,44 @@ function ProfileTab({ customer: initCustomer, notes, setNotes, onSendSms }) {
           </div>
         </Card>
 
+        {/* Loyalty Badges */}
+        <Card>
+          <CardHeader title="Loyalty Badges" action={
+            <Button variant="ghost" size="xs" icon={<Award size={12} />} onClick={() => setAssignModalOpen(true)}>
+              Assign
+            </Button>
+          } />
+          {custBadges.length === 0 ? (
+            <p className="text-xs text-gray-400 mt-1">No badges assigned.</p>
+          ) : (
+            <div className="space-y-2 mt-1">
+              {custBadges.map((badge, i) => {
+                const style = colorFor(badge.color)
+                return (
+                  <div key={i} className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium ${style.bg} ${style.text}`}>
+                        <Award size={10} /> {badge.name}
+                      </span>
+                      <span className={`ml-1.5 text-xs ${badge.source === 'auto' ? 'text-gray-400' : 'text-blue-500'}`}>
+                        {badge.source === 'auto' ? '(auto)' : '(manual)'}
+                      </span>
+                      {badge.source === 'manual' && badge.reason && (
+                        <p className="text-xs text-gray-400 mt-0.5 truncate">{badge.reason}</p>
+                      )}
+                    </div>
+                    {badge.source === 'manual' && (
+                      <button onClick={() => setRemoveTarget(badge)} className="text-xs text-red-400 hover:text-red-600 shrink-0 transition-colors">
+                        Remove
+                      </button>
+                    )}
+                  </div>
+                )
+              })}
+            </div>
+          )}
+        </Card>
+
         {/* Communication preferences */}
         <Card>
           <CardHeader title="Communication Preferences" subtitle="Controls promotional message delivery" />
@@ -1244,6 +1316,52 @@ function ProfileTab({ customer: initCustomer, notes, setNotes, onSendSms }) {
         </Modal>
       )}
       <DocumentViewModal doc={viewDoc} onClose={() => setViewDoc(null)} />
+
+      {assignModalOpen && (
+        <Modal
+          isOpen={assignModalOpen}
+          title="Assign Badge Manually"
+          onClose={() => { setAssignModalOpen(false); setAssignForm({ badgeId: '', reason: '' }) }}
+          footer={
+            <>
+              <Button variant="ghost" size="sm" onClick={() => { setAssignModalOpen(false); setAssignForm({ badgeId: '', reason: '' }) }}>Cancel</Button>
+              <Button variant="primary" size="sm" onClick={handleAssignBadge} disabled={!assignForm.badgeId || !assignForm.reason.trim()}>Assign</Button>
+            </>
+          }
+        >
+          <div className="space-y-4">
+            <FormField label="Badge" required>
+              <Select value={assignForm.badgeId} onChange={e => setAssignForm(f => ({ ...f, badgeId: e.target.value }))}>
+                <option value="">Select badge…</option>
+                {getLoyaltyBadges().filter(b => b.active).map(b => (
+                  <option key={b.id} value={b.id}>{b.name}</option>
+                ))}
+              </Select>
+            </FormField>
+            <FormField label="Reason" required>
+              <Textarea value={assignForm.reason} onChange={e => setAssignForm(f => ({ ...f, reason: e.target.value }))} placeholder="Why is this badge being assigned?" rows={3} />
+            </FormField>
+          </div>
+        </Modal>
+      )}
+
+      {removeTarget && (
+        <Modal
+          isOpen={!!removeTarget}
+          title="Remove Badge"
+          onClose={() => setRemoveTarget(null)}
+          footer={
+            <>
+              <Button variant="ghost" size="sm" onClick={() => setRemoveTarget(null)}>Cancel</Button>
+              <Button variant="danger" size="sm" onClick={handleRemoveBadge}>Remove</Button>
+            </>
+          }
+        >
+          <p className="text-sm text-gray-700">Remove the <strong>{removeTarget.name}</strong> badge from {cust.name}?</p>
+          {removeTarget.reason && <p className="text-xs text-gray-400 mt-2">Reason: {removeTarget.reason}</p>}
+        </Modal>
+      )}
+
       {profileToast && (
         <div className={`fixed top-6 right-6 z-50 flex items-center gap-2.5 ${profileToast.type === 'warn' ? 'bg-amber-500' : 'bg-emerald-600'} text-white px-4 py-3 rounded-xl shadow-lg text-sm font-medium pointer-events-none`}>
           {profileToast.type === 'warn'
@@ -4717,6 +4835,7 @@ export default function CustomerDetail() {
     // 0/1200 the two source objects above carry, so it actually reflects
     // payments recorded via Add Payment (markInvoicesPaid()) on remount.
     outstandingDues: getOutstandingTotal(id),
+    manualBadges: liveCustomer?.manualBadges ?? baseCustomer.manualBadges ?? [],
   }
   const isIntercom = id.startsWith('INC')
   const tabs = isIntercom ? TABS.map(t => t === 'TR-069' ? 'Circuit Details' : t) : TABS
@@ -4778,6 +4897,12 @@ export default function CustomerDetail() {
     const unsubPay = subscribePayments(recompute)
     return () => { unsubInv(); unsubPay() }
   }, [id])
+
+  // Force rerender when manual badges change (via updateCustomer) or badge rules change.
+  const [, setCustomerTick] = useState(0)
+  useEffect(() => subscribeCustomers(() => setCustomerTick(t => t + 1)), [])
+  const [, setBadgesTick] = useState(0)
+  useEffect(() => subscribeLoyaltyBadges(() => setBadgesTick(t => t + 1)), [])
 
   const recoveryResolved = !!existingRecovery && RECOVERY_TERMINAL_STATUSES.includes(existingRecovery.status)
   const canGenerateSettlement = displayStatus === 'Pending Disconnection' && recoveryResolved && !settlement
@@ -5174,6 +5299,14 @@ export default function CustomerDetail() {
                     {s}
                   </span>
                 ))}
+                {getBadgesForCustomer(customer).map((badge, i) => {
+                  const style = colorFor(badge.color)
+                  return (
+                    <span key={i} className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium ${style.bg} ${style.text}`}>
+                      <Award size={10} /> {badge.name}
+                    </span>
+                  )
+                })}
               </div>
             </div>
 

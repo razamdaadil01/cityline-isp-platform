@@ -6,7 +6,7 @@ import {
   Webhook, Phone, Globe, MapPin, Map,
   MoreVertical, Eye, EyeOff, Download, Upload, X, Settings2,
   ChevronLeft, ChevronRight, ChevronDown, Clock, AlertTriangle, Headphones, Users, Handshake,
-  Tags, ListChecks, GripVertical, Lock, CheckCircle2, Hash, Wifi, Info, Package, Tag,
+  Tags, ListChecks, GripVertical, Lock, CheckCircle2, Hash, Wifi, Info, Package, Tag, Award,
 } from 'lucide-react'
 import Discounts from './Discounts'
 import Button from '../components/ui/Button'
@@ -63,6 +63,10 @@ import { getActiveUsers, subscribeUsers } from '../data/userStore'
 import { getGeneralSettings, saveGeneralSettings, subscribeGeneralSettings } from '../data/generalSettingsStore'
 import { getInventorySettings, saveInventorySettings, formatPoNumber } from '../data/inventorySettingsStore'
 import { getZones, subscribeZones, addZone, updateZone, removeZone, toggleZoneActive } from '../data/zoneStore'
+import {
+  getLoyaltyBadges, subscribeLoyaltyBadges, saveLoyaltyBadge,
+  deleteLoyaltyBadge, toggleLoyaltyBadge, BADGE_COLORS, colorFor,
+} from '../data/loyaltyBadgesStore'
 
 // ── Tabs ──────────────────────────────────────────────────────────────────────
 
@@ -84,6 +88,7 @@ const SYSTEM_CONFIG_TABS = [
   { id: 'customer-type', label: 'Customer Type', icon: Users },
   { id: 'company-entity', label: 'Company / Entity', icon: Building2 },
   { id: 'partner', label: 'Partner', icon: Handshake },
+  { id: 'loyalty-badges', label: 'Loyalty Badges', icon: Award },
 ]
 
 // Module list, role list, and per-module permissions all come from
@@ -5845,6 +5850,184 @@ function EscalationMatrixTab() {
   )
 }
 
+// ── Loyalty Badges Tab ───────────────────────────────────────────────────────
+
+function LoyaltyBadgesTab() {
+  const [badges, setBadges] = useState(() => getLoyaltyBadges())
+  useEffect(() => subscribeLoyaltyBadges(() => setBadges(getLoyaltyBadges())), [])
+
+  const plans = getPlans()
+
+  const EMPTY_FORM = { name: '', color: 'yellow', type: 'Tenure', minMonths: 6, packageIds: [], priority: 1, active: true }
+  const [form, setForm] = useState(EMPTY_FORM)
+  const [modalOpen, setModalOpen] = useState(false)
+  const [isEdit, setIsEdit] = useState(false)
+
+  function openAdd() { setForm(EMPTY_FORM); setIsEdit(false); setModalOpen(true) }
+  function openEdit(badge) {
+    setForm({ ...badge, packageIds: [...(badge.packageIds ?? [])] })
+    setIsEdit(true)
+    setModalOpen(true)
+  }
+  function handleSave() {
+    if (!form.name.trim()) return
+    saveLoyaltyBadge(form)
+    setModalOpen(false)
+  }
+  function handleDelete(id) {
+    // eslint-disable-next-line no-restricted-globals
+    if (confirm('Delete this badge rule? This cannot be undone.')) deleteLoyaltyBadge(id)
+  }
+
+  function criteriaLabel(badge) {
+    if (badge.type === 'Tenure') return `${badge.minMonths}+ months`
+    return `${(badge.packageIds ?? []).length} package${(badge.packageIds ?? []).length !== 1 ? 's' : ''}`
+  }
+
+  return (
+    <div>
+      <div className="flex items-center justify-between mb-6">
+        <div>
+          <h2 className="text-base font-semibold text-gray-900 flex items-center gap-2">
+            <Award size={16} className="text-yellow-500" /> Loyalty Badges
+          </h2>
+          <p className="text-xs text-gray-400 mt-0.5">
+            Define automatic and manual badge rules. Badges are display labels only — they do not affect billing or access.
+          </p>
+        </div>
+        <Button variant="primary" size="sm" icon={<Plus size={13} />} onClick={openAdd}>
+          Add Badge
+        </Button>
+      </div>
+
+      <div className="overflow-x-auto">
+        <table className="w-full text-sm">
+          <thead>
+            <tr className="border-b border-surface-border bg-gray-50/60">
+              <th className="px-4 py-2.5 text-left text-xs font-semibold text-gray-500 uppercase tracking-wide">Badge</th>
+              <th className="px-4 py-2.5 text-left text-xs font-semibold text-gray-500 uppercase tracking-wide">Type</th>
+              <th className="px-4 py-2.5 text-left text-xs font-semibold text-gray-500 uppercase tracking-wide">Criteria</th>
+              <th className="px-4 py-2.5 text-left text-xs font-semibold text-gray-500 uppercase tracking-wide">Priority</th>
+              <th className="px-4 py-2.5 text-center text-xs font-semibold text-gray-500 uppercase tracking-wide">Active</th>
+              <th className="px-4 py-2.5 w-20" />
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-surface-border">
+            {badges.map(badge => {
+              const style = colorFor(badge.color)
+              return (
+                <tr key={badge.id} className="hover:bg-gray-50/50">
+                  <td className="px-4 py-3">
+                    <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium ${style.bg} ${style.text}`}>
+                      <Award size={10} /> {badge.name}
+                    </span>
+                  </td>
+                  <td className="px-4 py-3 text-xs text-gray-600">{badge.type}</td>
+                  <td className="px-4 py-3 text-xs text-gray-600">{criteriaLabel(badge)}</td>
+                  <td className="px-4 py-3 text-xs text-gray-600">{badge.priority}</td>
+                  <td className="px-4 py-3 text-center">
+                    <button
+                      onClick={() => toggleLoyaltyBadge(badge.id)}
+                      className={`relative w-10 h-5 rounded-full transition-colors duration-200 ${badge.active ? 'bg-brand-blue' : 'bg-gray-200'}`}
+                    >
+                      <span className={`absolute top-0.5 w-4 h-4 bg-white rounded-full shadow transition-transform duration-200 ${badge.active ? 'translate-x-5' : 'translate-x-0.5'}`} />
+                    </button>
+                  </td>
+                  <td className="px-4 py-3">
+                    <div className="flex items-center gap-1 justify-end">
+                      <button onClick={() => openEdit(badge)} className="p-1 rounded hover:bg-gray-100 text-gray-400 hover:text-gray-600 transition-colors">
+                        <Edit2 size={13} />
+                      </button>
+                      <button onClick={() => handleDelete(badge.id)} className="p-1 rounded hover:bg-red-50 text-gray-400 hover:text-red-500 transition-colors">
+                        <Trash2 size={13} />
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              )
+            })}
+            {badges.length === 0 && (
+              <tr>
+                <td colSpan={6} className="px-4 py-10 text-center text-sm text-gray-400">No badge rules defined</td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+
+      {modalOpen && (
+        <Modal
+          isOpen={modalOpen}
+          title={isEdit ? 'Edit Badge Rule' : 'Add Badge Rule'}
+          onClose={() => setModalOpen(false)}
+          footer={
+            <>
+              <Button variant="ghost" size="sm" onClick={() => setModalOpen(false)}>Cancel</Button>
+              <Button variant="primary" size="sm" onClick={handleSave} disabled={!form.name.trim()}>Save</Button>
+            </>
+          }
+        >
+          <div className="space-y-4">
+            <FormField label="Badge Name" required>
+              <Input value={form.name} onChange={e => setForm(f => ({ ...f, name: e.target.value }))} placeholder="e.g. Gold" />
+            </FormField>
+            <FormField label="Color">
+              <Select value={form.color} onChange={e => setForm(f => ({ ...f, color: e.target.value }))}>
+                {BADGE_COLORS.map(c => <option key={c.value} value={c.value}>{c.label}</option>)}
+              </Select>
+            </FormField>
+            <FormField label="Type">
+              <Select value={form.type} onChange={e => setForm(f => ({ ...f, type: e.target.value }))}>
+                <option value="Tenure">Tenure</option>
+                <option value="Package">Package</option>
+              </Select>
+            </FormField>
+            {form.type === 'Tenure' ? (
+              <FormField label="Minimum Months" required>
+                <Input type="number" min={1} value={form.minMonths} onChange={e => setForm(f => ({ ...f, minMonths: Number(e.target.value) }))} />
+              </FormField>
+            ) : (
+              <FormField label="Packages">
+                <div className="space-y-1 max-h-44 overflow-y-auto border border-surface-border rounded-lg p-2 bg-white">
+                  {plans.map(p => (
+                    <label key={p.id} className="flex items-center gap-2 cursor-pointer py-0.5">
+                      <input
+                        type="checkbox"
+                        checked={(form.packageIds ?? []).includes(p.id)}
+                        onChange={e => setForm(f => ({
+                          ...f,
+                          packageIds: e.target.checked
+                            ? [...(f.packageIds ?? []), p.id]
+                            : (f.packageIds ?? []).filter(id => id !== p.id),
+                        }))}
+                        className="rounded border-gray-300 text-brand-blue focus:ring-brand-blue/30"
+                      />
+                      <span className="text-xs text-gray-700">{p.name} <span className="text-gray-400">({p.id})</span></span>
+                    </label>
+                  ))}
+                </div>
+              </FormField>
+            )}
+            <FormField label="Priority" hint="Lower number = higher priority">
+              <Input type="number" min={1} value={form.priority} onChange={e => setForm(f => ({ ...f, priority: Number(e.target.value) }))} />
+            </FormField>
+            <div className="flex items-center gap-3">
+              <span className="text-sm text-gray-600">Active</span>
+              <button
+                type="button"
+                onClick={() => setForm(f => ({ ...f, active: !f.active }))}
+                className={`relative w-10 h-5 rounded-full transition-colors duration-200 ${form.active ? 'bg-brand-blue' : 'bg-gray-200'}`}
+              >
+                <span className={`absolute top-0.5 w-4 h-4 bg-white rounded-full shadow transition-transform duration-200 ${form.active ? 'translate-x-5' : 'translate-x-0.5'}`} />
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
+    </div>
+  )
+}
+
 // ── Main Page ─────────────────────────────────────────────────────────────────
 
 // master-config and area-mapping are excluded — they use their own dedicated
@@ -5950,6 +6133,7 @@ export default function Settings() {
           {activeTab === 'customer-type'       && <CustomerTypeTab />}
           {activeTab === 'company-entity'      && <CompanyEntityTab />}
           {activeTab === 'partner'             && <PartnerTab />}
+          {activeTab === 'loyalty-badges'      && <LoyaltyBadgesTab />}
           {activeTab === 'vas-products'        && <VasProductsTab />}
           {activeTab === 'coupons'             && <div className="-m-6"><Discounts /></div>}
         </div>

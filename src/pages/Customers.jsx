@@ -12,6 +12,7 @@ import { FormField, Textarea } from '../components/ui/FormInputs'
 import ColumnManager, { useColumnPrefs } from '../components/table/ColumnManager'
 import { getAllCustomers, subscribeCustomers, effectiveStatus } from '../data/customersData'
 import { logAudit } from '../data/auditLogStore'
+import { getBadgesForCustomer, subscribeLoyaltyBadges, getLoyaltyBadges, colorFor } from '../data/loyaltyBadgesStore'
 import { exportCsv } from '../utils/csvExport'
 
 // Customer List table's Show/Hide Columns default set. Customer Name is
@@ -31,6 +32,7 @@ const CUSTOMER_TABLE_COLUMNS = [
   { key: 'status',       label: 'Status',        visible: true, defaultVisible: true },
   { key: 'connection',   label: 'Connection',    visible: true, defaultVisible: true },
   { key: 'billingType',  label: 'Billing Type',  visible: false, defaultVisible: false },
+  { key: 'loyaltyBadge', label: 'Loyalty Badge', visible: false, defaultVisible: false },
   { key: 'actions',      label: 'Actions',       visible: true, defaultVisible: true },
 ]
 
@@ -166,6 +168,9 @@ export default function Customers() {
   const [filterDueTo,     setFilterDueTo]     = useState('')
   const [filterDnd,         setFilterDnd]         = useState('')
   const [filterBillingType, setFilterBillingType] = useState('')
+  const [filterLoyaltyBadge, setFilterLoyaltyBadge] = useState('')
+  const [, setBadgesTick] = useState(0)
+  useEffect(() => subscribeLoyaltyBadges(() => setBadgesTick(t => t + 1)), [])
   const [bulkSmsOpen,     setBulkSmsOpen]     = useState(false)
   const [bulkSmsMessage,  setBulkSmsMessage]  = useState('')
 
@@ -174,7 +179,7 @@ export default function Customers() {
     service: '', zone: '', area: '', network: '', locality: '', branch: '',
     sales: '', engineer: '', partner: '', custType: '', pipeline: '',
     online: '', plan: '', regFrom: '', regTo: '', expFrom: '', expTo: '',
-    dueFrom: '', dueTo: '', dnd: '', billingType: '',
+    dueFrom: '', dueTo: '', dnd: '', billingType: '', loyaltyBadge: '',
   }
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [draft,      setDraft]      = useState(EMPTY_DRAFT)
@@ -187,7 +192,7 @@ export default function Customers() {
       pipeline: filterPipeline, online: filterOnline, plan: filterPlan,
       regFrom: filterRegFrom, regTo: filterRegTo, expFrom: filterExpFrom,
       expTo: filterExpTo, dueFrom: filterDueFrom, dueTo: filterDueTo, dnd: filterDnd,
-      billingType: filterBillingType,
+      billingType: filterBillingType, loyaltyBadge: filterLoyaltyBadge,
     })
     setDrawerOpen(true)
   }
@@ -204,6 +209,7 @@ export default function Customers() {
     setFilterExpTo(draft.expTo);       setFilterDueFrom(draft.dueFrom);
     setFilterDueTo(draft.dueTo);       setFilterDnd(draft.dnd);
     setFilterBillingType(draft.billingType);
+    setFilterLoyaltyBadge(draft.loyaltyBadge);
     setPage(1)
     setDrawerOpen(false)
   }
@@ -229,10 +235,11 @@ export default function Customers() {
       if (filterDnd === 'DND On'  && !c.dnd?.enabled) return false
       if (filterDnd === 'DND Off' && c.dnd?.enabled)  return false
       if (filterBillingType && (c.billingType ?? 'Prepaid') !== filterBillingType) return false
+      if (filterLoyaltyBadge && !getBadgesForCustomer(c).some(b => b.name === filterLoyaltyBadge)) return false
       return true
     })
   }, [customers, search, statusTab, filterService, filterZone, filterArea, filterNetwork,
-      filterPlan, filterExpFrom, filterExpTo, filterPipeline, filterDnd, filterBillingType])
+      filterPlan, filterExpFrom, filterExpTo, filterPipeline, filterDnd, filterBillingType, filterLoyaltyBadge])
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE))
   const paginated  = filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE)
@@ -262,7 +269,7 @@ export default function Customers() {
     setFilterPartner(''); setFilterCustType(''); setFilterPipeline(''); setFilterOnline('')
     setFilterPlan(''); setFilterRegFrom(''); setFilterRegTo('')
     setFilterExpFrom(''); setFilterExpTo(''); setFilterDueFrom(''); setFilterDueTo('')
-    setFilterDnd(''); setFilterBillingType('')
+    setFilterDnd(''); setFilterBillingType(''); setFilterLoyaltyBadge('')
     setPage(1)
   }
 
@@ -271,7 +278,7 @@ export default function Customers() {
     filterLocality, filterBranch, filterSales, filterEngineer, filterPartner,
     filterCustType, filterPipeline, filterOnline, filterPlan,
     filterRegFrom, filterRegTo, filterExpFrom, filterExpTo, filterDueFrom, filterDueTo,
-    filterDnd, filterBillingType,
+    filterDnd, filterBillingType, filterLoyaltyBadge,
   ].filter(Boolean).length
 
   const statusCounts = useMemo(() => {
@@ -585,6 +592,20 @@ export default function Customers() {
             </div>
 
             <div>
+              <label className="block text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">Loyalty Badge</label>
+              <div className="relative">
+                <select value={draft.loyaltyBadge} onChange={e => d('loyaltyBadge', e.target.value)}
+                  className="w-full appearance-none text-sm border border-surface-border rounded-lg pl-3 pr-8 py-2.5 bg-white focus:outline-none focus:ring-2 focus:ring-purple-400/40 focus:border-purple-400 text-gray-700 cursor-pointer">
+                  <option value="">All</option>
+                  {getLoyaltyBadges().filter(b => b.active).map(b => (
+                    <option key={b.id} value={b.name}>{b.name}</option>
+                  ))}
+                </select>
+                <ChevronDown size={13} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
+              </div>
+            </div>
+
+            <div>
               <label className="block text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">Package Name</label>
               <div className="relative">
                 <select value={draft.plan} onChange={e => d('plan', e.target.value)}
@@ -642,6 +663,7 @@ export default function Customers() {
                 {visibleCols.has('status') && <th className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wide min-w-[100px]">Status</th>}
                 {visibleCols.has('connection') && <th className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wide whitespace-nowrap min-w-[130px]">Connection</th>}
                 {visibleCols.has('billingType') && <th className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wide whitespace-nowrap min-w-[110px]">Billing Type</th>}
+                {visibleCols.has('loyaltyBadge') && <th className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wide whitespace-nowrap min-w-[140px]">Loyalty Badge</th>}
                 {visibleCols.has('actions') && <th className="px-4 py-3 w-12 text-center text-xs font-semibold text-gray-500 uppercase tracking-wide">Actions</th>}
               </tr>
             </thead>
@@ -716,6 +738,21 @@ export default function Customers() {
                     )}
                     {visibleCols.has('billingType') && (
                       <td className="px-4 py-3 text-gray-700 text-xs whitespace-nowrap">{c.billingType ?? 'Prepaid'}</td>
+                    )}
+                    {visibleCols.has('loyaltyBadge') && (
+                      <td className="px-4 py-3">
+                        <div className="flex flex-wrap gap-1">
+                          {getBadgesForCustomer(c).map((badge, i) => {
+                            const style = colorFor(badge.color)
+                            return (
+                              <span key={i} className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[11px] font-medium ${style.bg} ${style.text}`}>
+                                {badge.name}
+                              </span>
+                            )
+                          })}
+                          {getBadgesForCustomer(c).length === 0 && <span className="text-gray-400 text-xs">—</span>}
+                        </div>
+                      </td>
                     )}
                     {visibleCols.has('actions') && (
                       <td className="px-4 py-3 w-12 text-center" onClick={e => e.stopPropagation()}>
