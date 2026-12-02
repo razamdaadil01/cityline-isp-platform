@@ -23,6 +23,8 @@ import {
   TECHNICIAN_PROFILES, TECHNICIANS, TECHNICIAN_SKILLS, slaStatusOf,
 } from '../data/ticketsStore'
 import { generateResolutionOtp, verifyResolutionOtp } from '../data/resolutionOtpHelper'
+import { getAllCustomers } from '../data/customersData'
+import { dispatchNotification } from '../utils/notificationDispatch'
 
 const CURRENT_USER = 'Admin User'
 
@@ -865,6 +867,8 @@ export default function SupportTicketDetail() {
   function handleOtpVerified() {
     addTicketActivity(ticket.id, 'OTP verified — ticket resolved by customer confirmation.')
     resolveTicket(ticket.id, pendingResolution ?? {}, CURRENT_USER)
+    const resolvedCustomer = getAllCustomers().find(c => c.id === ticket.customerId || c.id === ticket.accountNumber)
+    if (resolvedCustomer) dispatchNotification('ticketResolved', resolvedCustomer, { ticket_id: ticket.id }, 'Trigger')
     setSearchParams(prev => {
       const next = new URLSearchParams(prev)
       next.delete('modal')
@@ -957,6 +961,8 @@ export default function SupportTicketDetail() {
 
   function handleAssignTeam(agents, teams) {
     assignTeamMembers([ticket.id], { agents, teams }, CURRENT_USER)
+    const customer = getAllCustomers().find(c => c.id === ticket.customerId || c.id === ticket.accountNumber)
+    if (customer) dispatchNotification('ticketAssigned', customer, { ticket_id: ticket.id, agent: agents[0] ?? '' }, 'Trigger')
     setAssignTeamOpen(false)
   }
 

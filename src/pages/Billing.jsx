@@ -22,6 +22,7 @@ import { applyCoupon, redeemCoupon } from '../data/couponStore'
 import { computeGst } from '../utils/customerUtils'
 import { getCompanyEntity, getActiveCompanyEntities, getEntityState } from '../data/companyEntities'
 import { renewSubscription, getVasLinesForCustomer } from '../utils/subscriptionUtils'
+import { dispatchNotification } from '../utils/notificationDispatch'
 
 
 const STATUS_VARIANT = { paid: 'green', pending: 'yellow', overdue: 'red' }
@@ -1067,10 +1068,12 @@ function processRenewalRows(rows) {
         updateCustomer(customer.id, { expiry: newExpiry })
       }
       logAudit({ module: 'Billing', action: 'Renewal', details: `Auto-renewed: ${customer.name} (${customer.id}) — ${customer.plan} — ₹${amount} — New expiry: ${newExpiry}`, customerId: customer.id })
+      dispatchNotification('invoiceGenerated', customer, { invoice_no: invoice.no, amount: String(amount), due_date: dueDate, plan: customer.plan }, 'Trigger')
       return { ...row, done: 'renewed', newExpiry, invoiceNo: invoice.no }
     } else {
       logAudit({ module: 'Billing', action: 'Invoice Raised', details: `Renewal invoice raised: ${customer.name} (${customer.id}) — ${customer.plan} — ₹${amount} — Due: ${dueDate}`, customerId: customer.id })
       logAudit({ module: 'SMS', action: 'SMS', details: `Your Cityline plan ${customer.plan} has expired. Invoice ${invoice.no} of ₹${amount} is due by ${dueDate}.`, customerId: customer.id })
+      dispatchNotification('invoiceGenerated', customer, { invoice_no: invoice.no, amount: String(amount), due_date: dueDate, plan: customer.plan }, 'Trigger')
       return { ...row, done: 'invoiced', invoiceNo: invoice.no, smsSent: true }
     }
   })

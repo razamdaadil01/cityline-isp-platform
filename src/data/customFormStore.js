@@ -1,5 +1,29 @@
 // Module-level store shared between FormBuilder and Sales pages
 const INITIAL = {
+  complaint: {
+    key: 'complaint', name: 'Complaint Form', includeFollowUp: false,
+    fields: [
+      { id: 'cf-1', type: 'Text',     label: 'Customer ID',      placeholder: 'Enter your account ID',           required: true,  options: [] },
+      { id: 'cf-2', type: 'Text',     label: 'Full Name',        placeholder: 'Enter your name',                 required: true,  options: [] },
+      { id: 'cf-3', type: 'Phone',    label: 'Phone Number',     placeholder: 'Enter phone number',              required: true,  options: [] },
+      { id: 'cf-4', type: 'Dropdown', label: 'Complaint Category', placeholder: '',                              required: true,  options: ['Connectivity Issue', 'Slow Speed', 'Billing Dispute', 'Hardware Problem', 'Service Outage', 'Other'] },
+      { id: 'cf-5', type: 'Textarea', label: 'Description',      placeholder: 'Describe your issue in detail…', required: true,  options: [] },
+      { id: 'cf-6', type: 'Dropdown', label: 'Preferred Contact', placeholder: '',                               required: false, options: ['Phone', 'Email', 'WhatsApp'] },
+    ],
+  },
+  installationRequest: {
+    key: 'installationRequest', name: 'Installation Request Form', includeFollowUp: true,
+    fields: [
+      { id: 'ir-1', type: 'Text',        label: 'Full Name',          placeholder: 'Enter your name',            required: true,  options: [] },
+      { id: 'ir-2', type: 'Phone',       label: 'Phone Number',       placeholder: 'Enter phone number',         required: true,  options: [] },
+      { id: 'ir-3', type: 'Email',       label: 'Email Address',      placeholder: 'Enter email address',        required: false, options: [] },
+      { id: 'ir-4', type: 'Text',        label: 'Area/Locality',      placeholder: 'Enter your area',            required: true,  options: [] },
+      { id: 'ir-5', type: 'Text',        label: 'Full Address',        placeholder: 'Enter complete address',    required: false, options: [] },
+      { id: 'ir-6', type: 'Dropdown',    label: 'Interested Plan',    placeholder: '',                           required: false, options: ['Basic', 'Standard', 'Premium', 'Enterprise'] },
+      { id: 'ir-7', type: 'Date',        label: 'Preferred Install Date', placeholder: '',                       required: false, options: [] },
+      { id: 'ir-8', type: 'Textarea',    label: 'Additional Notes',   placeholder: 'Any special requirements…', required: false, options: [] },
+    ],
+  },
   B2C: {
     key: 'B2C', name: 'B2C Lead Form', includeFollowUp: true,
     fields: [

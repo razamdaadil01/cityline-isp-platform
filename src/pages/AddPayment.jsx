@@ -5,6 +5,8 @@ import { getOutstandingInvoices } from '../data/invoicesStore'
 import { recordPayment } from '../data/paymentsStore'
 import { logAudit } from '../data/auditLogStore'
 import { PAYMENT_MODES } from '../data/paymentModes'
+import { getAllCustomers } from '../data/customersData'
+import { dispatchNotification } from '../utils/notificationDispatch'
 
 const inp = "w-full border border-gray-200 rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-[#0A8DCD]/30"
 const disabledInp = "w-full border border-gray-200 rounded-lg px-3 py-2.5 text-sm bg-gray-50 text-gray-500 focus:outline-none cursor-not-allowed"
@@ -57,6 +59,14 @@ export default function AddPayment() {
       details: `Payment of ₹${amountPaid.toLocaleString('en-IN')} recorded via ${form.mode} for customer ${customerId}${selectedNos.length ? ` — settled ${selectedNos.join(', ')}` : ''} (Receipt ${payment?.receiptNo ?? ''})`,
       customerId,
     })
+
+    const customer = getAllCustomers().find(c => c.id === customerId)
+    if (customer) {
+      dispatchNotification('paymentReceived', customer, {
+        amount: amountPaid.toLocaleString('en-IN'),
+        invoice_no: selectedNos.join(', ') || payment?.receiptNo || '',
+      }, 'Trigger')
+    }
 
     navigate(`/customers/${customerId}/finance/payments`)
   }
