@@ -5,6 +5,9 @@ import {
   Layers, ArrowLeft, Target, Award, AlertCircle, Eye,
 } from 'lucide-react'
 import { getSalesPermission, subscribeSalesPermission, CURRENT_USER } from '../data/salesPermissionStore'
+import { getSalesTargets, getSalesTargetsForPeriod, ensureMonth, subscribeSalesTargets, SALES_TEAM } from '../data/salesTargetsStore'
+import { computeSalesIncentive } from '../utils/incentiveCalc'
+import Modal from '../components/ui/Modal'
 import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip,
   ResponsiveContainer, Legend, PieChart, Pie, Cell,
@@ -138,12 +141,35 @@ const CustomTooltip = ({ active, payload, label }) => {
   )
 }
 
+function _currentPeriod() {
+  const d = new Date()
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
+}
+
+function _formatPeriod(period) {
+  const [y, m] = period.split('-')
+  return new Date(Number(y), Number(m) - 1, 1).toLocaleString('default', { month: 'long', year: 'numeric' })
+}
+
 // ── Role views ────────────────────────────────────────────────────────────────
 
 function OwnerView() {
-  const total = FUNNEL_DATA[0].count + FUNNEL_DATA[1].count + FUNNEL_DATA[2].count + FUNNEL_DATA[3].count +
-                FUNNEL_DATA[4].count + FUNNEL_DATA[5].count + FUNNEL_DATA[6].count
-  const won = FUNNEL_DATA[6].count
+  const period = _currentPeriod()
+  const [targets, setTargets] = useState(() => { ensureMonth(period); return getSalesTargets() })
+  const [detailExec, setDetailExec] = useState(null)
+
+  useEffect(() => subscribeSalesTargets(setTargets), [])
+
+  const periodTargets = targets.filter(t => t.period === period)
+  const teamRows = SALES_TEAM.map(exec => {
+    const tgt = periodTargets.find(t => t.salesExecutive === exec)
+    const target = tgt?.targetConnections ?? 0
+    const inc = computeSalesIncentive(exec, period)
+    const pct = target > 0 ? Math.round((inc.activated / target) * 100) : 0
+    return { exec, target, achieved: inc.activated, pct, earnedAmt: inc.earnedAmount, pendingAmt: inc.pendingAmount, inc }
+  }).sort((a, b) => b.achieved - a.achieved)
+
+  const detailInc = detailExec ? computeSalesIncentive(detailExec, period) : null
 
   return (
     <div className="space-y-5">
@@ -208,57 +234,144 @@ function OwnerView() {
           </SectionCard>
         </div>
 
-        {/* Top 5 table */}
-        <SectionCard title="Top 5 Sales Executives">
+        {/* Top performers by connections */}
+        <SectionCard title="Top — New Connections">
           <div className="space-y-2">
-            {TOP_EXECS.map((exec, i) => (
-              <div key={exec.name} className="flex items-center gap-2">
+            {teamRows.filter(r => r.achieved > 0).map((r, i) => (
+              <div key={r.exec} className="flex items-center gap-2 cursor-pointer hover:bg-gray-50 rounded-lg p-1 transition-colors" onClick={() => setDetailExec(r.exec)}>
                 <span className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-bold text-white shrink-0 ${
                   i === 0 ? 'bg-amber-400' : i === 1 ? 'bg-gray-400' : i === 2 ? 'bg-orange-600' : 'bg-gray-300'
                 }`}>{i + 1}</span>
                 <div className="flex-1 min-w-0">
-                  <p className="text-xs font-semibold text-gray-800 truncate">{exec.name}</p>
+                  <p className="text-xs font-semibold text-gray-800 truncate">{r.exec}</p>
                   <div className="flex items-center gap-2 mt-0.5">
-                    <span className="text-[10px] text-gray-400">{exec.leads} leads</span>
-                    <span className="text-[10px] text-emerald-600 font-semibold">{exec.rate}%</span>
+                    <span className="text-[10px] text-gray-400">{r.achieved}/{r.target} target</span>
+                    <span className="text-[10px] text-emerald-600 font-semibold">{r.pct}%</span>
                   </div>
                 </div>
-                <span className="text-xs font-bold text-navy shrink-0">{exec.revenue}</span>
+                <span className="text-xs font-bold text-emerald-700 shrink-0">₹{r.earnedAmt.toLocaleString()}</span>
               </div>
             ))}
+            {teamRows.every(r => r.achieved === 0) && (
+              <p className="text-xs text-gray-400 text-center py-4">No activations this month yet.</p>
+            )}
           </div>
         </SectionCard>
       </div>
 
-      {/* Full table */}
-      <SectionCard title="Top Performers — Detailed">
-        <table className="w-full text-sm">
-          <thead>
-            <tr className="text-left border-b border-surface-border">
-              {['Name', 'Leads', 'Won', 'Conversion %', 'Revenue'].map(h => (
-                <th key={h} className="pb-2 text-xs font-semibold text-gray-500 uppercase tracking-wide pr-4">{h}</th>
-              ))}
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-surface-border">
-            {TOP_EXECS.map(exec => (
-              <tr key={exec.name} className="hover:bg-gray-50/50 transition-colors">
-                <td className="py-2.5 pr-4 font-semibold text-gray-800 text-sm">{exec.name}</td>
-                <td className="py-2.5 pr-4 text-gray-600">{exec.leads}</td>
-                <td className="py-2.5 pr-4 text-emerald-700 font-medium">{exec.won}</td>
-                <td className="py-2.5 pr-4">
-                  <span className={`inline-block px-2 py-0.5 rounded-full text-[11px] font-bold ${
-                    parseFloat(exec.rate) >= 30 ? 'bg-emerald-100 text-emerald-700'
-                    : parseFloat(exec.rate) >= 25 ? 'bg-blue-100 text-blue-700'
-                    : 'bg-amber-100 text-amber-700'
-                  }`}>{exec.rate}%</span>
-                </td>
-                <td className="py-2.5 font-bold text-navy">{exec.revenue}</td>
+      {/* Team targets & incentives table */}
+      <SectionCard title={`Team Targets & Incentives — ${_formatPeriod(period)}`}>
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="text-left border-b border-surface-border">
+                {['Salesperson', 'Target', 'Achieved', '% Achieved', 'Earned ₹', 'Pending ₹'].map(h => (
+                  <th key={h} className="pb-2.5 text-xs font-semibold text-gray-500 uppercase tracking-wide pr-4 whitespace-nowrap">{h}</th>
+                ))}
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody className="divide-y divide-surface-border">
+              {teamRows.map(row => (
+                <tr key={row.exec} className="hover:bg-gray-50/50 transition-colors cursor-pointer" onClick={() => setDetailExec(row.exec)}>
+                  <td className="py-2.5 pr-4 font-semibold text-gray-800">{row.exec}</td>
+                  <td className="py-2.5 pr-4 text-gray-600">{row.target}</td>
+                  <td className="py-2.5 pr-4 text-emerald-700 font-medium">{row.achieved}</td>
+                  <td className="py-2.5 pr-4">
+                    <span className={`inline-block px-2 py-0.5 rounded-full text-[11px] font-bold ${
+                      row.pct >= 100 ? 'bg-emerald-100 text-emerald-700'
+                      : row.pct >= 60 ? 'bg-blue-100 text-blue-700'
+                      : 'bg-amber-100 text-amber-700'
+                    }`}>{row.pct}%</span>
+                  </td>
+                  <td className="py-2.5 pr-4 font-semibold text-emerald-700">₹{row.earnedAmt.toLocaleString()}</td>
+                  <td className="py-2.5 text-amber-700">₹{row.pendingAmt.toLocaleString()}</td>
+                </tr>
+              ))}
+            </tbody>
+            <tfoot>
+              <tr className="border-t-2 border-surface-border bg-gray-50/50">
+                <td className="py-2.5 pr-4 font-bold text-gray-700">Team Total</td>
+                <td className="py-2.5 pr-4 font-bold text-gray-700">{teamRows.reduce((s, r) => s + r.target, 0)}</td>
+                <td className="py-2.5 pr-4 font-bold text-emerald-700">{teamRows.reduce((s, r) => s + r.achieved, 0)}</td>
+                <td className="py-2.5 pr-4">
+                  {(() => {
+                    const tt = teamRows.reduce((s, r) => s + r.target, 0)
+                    const ta = teamRows.reduce((s, r) => s + r.achieved, 0)
+                    const p = tt > 0 ? Math.round((ta / tt) * 100) : 0
+                    return <span className={`inline-block px-2 py-0.5 rounded-full text-[11px] font-bold ${p >= 100 ? 'bg-emerald-100 text-emerald-700' : p >= 60 ? 'bg-blue-100 text-blue-700' : 'bg-amber-100 text-amber-700'}`}>{p}%</span>
+                  })()}
+                </td>
+                <td className="py-2.5 pr-4 font-bold text-emerald-700">₹{teamRows.reduce((s, r) => s + r.earnedAmt, 0).toLocaleString()}</td>
+                <td className="py-2.5 font-bold text-amber-700">₹{teamRows.reduce((s, r) => s + r.pendingAmt, 0).toLocaleString()}</td>
+              </tr>
+            </tfoot>
+          </table>
+        </div>
       </SectionCard>
+
+      {/* Detail modal */}
+      <Modal isOpen={!!detailExec} onClose={() => setDetailExec(null)} title={`${detailExec} — ${_formatPeriod(period)}`} size="lg">
+        {detailInc && (
+          <div className="space-y-4 p-1">
+            <div className="grid grid-cols-3 gap-3 text-center">
+              <div className="bg-gray-50 rounded-xl p-3">
+                <p className="text-xl font-bold text-gray-900">{detailInc.activated}</p>
+                <p className="text-xs text-gray-500">Connections</p>
+              </div>
+              <div className="bg-emerald-50 rounded-xl p-3">
+                <p className="text-xl font-bold text-emerald-700">₹{detailInc.earnedAmount.toLocaleString()}</p>
+                <p className="text-xs text-gray-500">Earned</p>
+              </div>
+              <div className="bg-amber-50 rounded-xl p-3">
+                <p className="text-xl font-bold text-amber-700">₹{detailInc.pendingAmount.toLocaleString()}</p>
+                <p className="text-xs text-gray-500">Pending</p>
+              </div>
+            </div>
+            <div className="border border-gray-200 rounded-lg overflow-hidden">
+              <table className="w-full text-sm">
+                <thead className="bg-gray-50 border-b border-gray-100">
+                  <tr>
+                    <th className="px-3 py-2 text-left text-xs font-semibold text-gray-500">Customer</th>
+                    <th className="px-3 py-2 text-left text-xs font-semibold text-gray-500">Type</th>
+                    <th className="px-3 py-2 text-left text-xs font-semibold text-gray-500">Activated</th>
+                    <th className="px-3 py-2 text-left text-xs font-semibold text-gray-500">First Payment</th>
+                    <th className="px-3 py-2 text-right text-xs font-semibold text-gray-500">Amount</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {detailInc.rows.length === 0 && (
+                    <tr><td colSpan={5} className="px-3 py-6 text-center text-gray-400">No activations this month.</td></tr>
+                  )}
+                  {detailInc.rows.map(r => (
+                    <tr key={r.customerId} className="border-b border-gray-100">
+                      <td className="px-3 py-2.5">
+                        <p className="font-medium text-gray-900">{r.customer}</p>
+                        <p className="text-xs text-gray-400 font-mono">{r.customerId}</p>
+                      </td>
+                      <td className="px-3 py-2.5">
+                        <span className={`inline-flex items-center px-2 py-0.5 rounded text-xs font-medium ${r.type === 'Corporate' ? 'bg-purple-100 text-purple-700' : 'bg-blue-100 text-blue-700'}`}>
+                          {r.type}
+                        </span>
+                      </td>
+                      <td className="px-3 py-2.5 text-gray-600 text-xs">{r.activationDate}</td>
+                      <td className="px-3 py-2.5 text-xs">
+                        {r.firstPaymentDate
+                          ? <span className="text-emerald-700 font-semibold">{r.firstPaymentDate}</span>
+                          : <span className="text-amber-600">Pending</span>}
+                      </td>
+                      <td className="px-3 py-2.5 text-right">
+                        <span className={`font-bold text-sm ${r.earned ? 'text-emerald-700' : 'text-amber-600'}`}>
+                          ₹{r.amount.toLocaleString()}
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+      </Modal>
     </div>
   )
 }
@@ -362,17 +475,24 @@ function ManagerView() {
 }
 
 function ExecView() {
-  const target  = 15
-  const achieved = 9
-  const pct = Math.round((achieved / target) * 100)
+  const period = _currentPeriod()
+  const [targets, setTargets] = useState(() => { ensureMonth(period); return getSalesTargets() })
+
+  useEffect(() => subscribeSalesTargets(setTargets), [])
+
+  const tgt = targets.find(t => t.salesExecutive === CURRENT_USER && t.period === period)
+  const target = tgt?.targetConnections ?? 0
+  const inc = computeSalesIncentive(CURRENT_USER, period)
+  const achieved = inc.activated
+  const pct = target > 0 ? Math.round((achieved / target) * 100) : 0
 
   return (
     <div className="space-y-5">
       {/* KPI row */}
       <div className="grid grid-cols-3 gap-4">
-        <KpiCard label="My Active Leads" value={18} sub="Across all pipelines"  icon={Users}        color="text-brand-blue"   bg="bg-brand-blue/10"   />
-        <KpiCard label="Won"             value={9}  sub="This month"            icon={CheckCircle2} color="text-emerald-700"  bg="bg-emerald-100"     />
-        <KpiCard label="Lost"            value={3}  sub="This month"            icon={XCircle}      color="text-red-600"      bg="bg-red-100"         />
+        <KpiCard label="My Active Leads"    value={18}                           sub="Across all pipelines"  icon={Users}        color="text-brand-blue"   bg="bg-brand-blue/10"   />
+        <KpiCard label="Incentive Earned"   value={`₹${inc.earnedAmount.toLocaleString()}`}  sub={`${inc.earnedCount} connection${inc.earnedCount !== 1 ? 's' : ''} paid`}   icon={CheckCircle2} color="text-emerald-700"  bg="bg-emerald-100"     />
+        <KpiCard label="Incentive Pending"  value={`₹${inc.pendingAmount.toLocaleString()}`} sub={`${inc.pendingCount} awaiting payment`}  icon={Target}       color="text-amber-600"   bg="bg-amber-100"       />
       </div>
 
       <div className="grid grid-cols-2 gap-5">
@@ -405,7 +525,7 @@ function ExecView() {
             <div className="text-4xl font-bold" style={{ color: pct >= 80 ? '#10b981' : pct >= 50 ? BLUE : ORANGE }}>
               {pct}%
             </div>
-            <p className="text-sm text-gray-500 mt-1">{achieved} of {target} target conversions</p>
+            <p className="text-sm text-gray-500 mt-1">{achieved} of {target} target connections activated</p>
           </div>
           <div className="h-3 bg-gray-100 rounded-full overflow-hidden mb-3">
             <div
@@ -418,15 +538,15 @@ function ExecView() {
           </div>
           <div className="flex justify-between text-xs text-gray-500">
             <span>0</span>
-            <span className="font-semibold text-gray-700">Target: {target} Won</span>
+            <span className="font-semibold text-gray-700">Target: {target} connections</span>
             <span>{target}</span>
           </div>
           <div className="mt-4 pt-4 border-t border-surface-border grid grid-cols-2 gap-3">
             {[
-              { label: 'My Conversion Rate', value: '32.1%', color: 'text-emerald-700' },
-              { label: 'Avg. Deal Cycle',    value: '8 days',  color: 'text-brand-blue' },
-              { label: 'Revenue Generated',  value: '₹2.4L',   color: 'text-navy'       },
-              { label: 'Leads This Month',   value: '28',      color: 'text-gray-800'   },
+              { label: 'My Conversion Rate', value: '32.1%',                                                   color: 'text-emerald-700' },
+              { label: 'Avg. Deal Cycle',    value: '8 days',                                                  color: 'text-brand-blue' },
+              { label: 'Earned Incentive',   value: `₹${inc.earnedAmount.toLocaleString()}`,                   color: 'text-navy'       },
+              { label: 'Pending Incentive',  value: `₹${inc.pendingAmount.toLocaleString()}`,                  color: 'text-amber-600'  },
             ].map(s => (
               <div key={s.label} className="text-center p-2 bg-gray-50 rounded-lg">
                 <p className={`text-base font-bold ${s.color}`}>{s.value}</p>

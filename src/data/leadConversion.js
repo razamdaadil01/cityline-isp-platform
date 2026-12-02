@@ -121,6 +121,8 @@ export function buildCustomerFromLead(lead) {
       partner: lead.connectionType === 'Partner' ? (getPartner(lead.partnerId)?.name ?? '') : '',
       billingTo: lead.connectionType === 'Partner' ? (lead.billingTo || '') : '',
     },
+    salesExecutive: lead.salesExecutive ?? lead.assigned ?? null,
+    leadId: lead.id ?? null,
     sales: {
       executive: lead.assigned,
       leadSource: lead.source,
