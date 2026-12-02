@@ -2239,6 +2239,7 @@ function FinanceTab({ customer }) {
   function handleAdjustDeposit() {
     if (!depAdjustForm.amount || !depAdjustForm.notes) return
     adjustDeposit(customer.id, { ...depAdjustForm, amount: Number(depAdjustForm.amount) })
+    recordPayment({ customerId: customer.id, amount: Number(depAdjustForm.amount), mode: 'Security Deposit Adjustment', date: depAdjustForm.date, notes: depAdjustForm.notes, source: 'deposit_adjustment' })
     logAudit({ module: 'Customers', action: 'Edit', details: `Security deposit ₹${Number(depAdjustForm.amount).toLocaleString('en-IN')} adjusted against dues for ${customer.id} — ${depAdjustForm.notes}`, customerId: customer.id })
     setDepAdjustOpen(false)
     showDepToast('Deposit adjusted against dues.')
