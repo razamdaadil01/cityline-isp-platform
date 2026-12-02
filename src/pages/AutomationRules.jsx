@@ -10,6 +10,7 @@ import {
 } from '../data/automationRulesStore'
 import { getAllCustomers } from '../data/customersData'
 import { dispatchNotification } from '../utils/notificationDispatch'
+import { EVENT_LABELS, eventLabel } from '../data/eventLabels'
 
 const EVENT_KEYS = [
   'expiryReminder', 'paymentOverdue3', 'paymentOverdue7', 'cafIncompleteReminder',
@@ -161,7 +162,7 @@ export default function AutomationRules() {
             {rules.map(rule => (
               <tr key={rule.id} className="border-b border-gray-100 hover:bg-gray-50">
                 <td className="px-4 py-3 font-medium text-gray-900">{rule.name}</td>
-                <td className="px-4 py-3 text-gray-600 font-mono text-xs">{rule.eventKey}</td>
+                <td className="px-4 py-3 text-gray-600">{eventLabel(rule.eventKey)}</td>
                 <td className="px-4 py-3 text-gray-600">
                   {rule.timing === 'Immediately' ? 'Immediately' : `${rule.timing.replace('Days', '')} ${rule.days} day${rule.days !== 1 ? 's' : ''}`}
                 </td>
@@ -201,9 +202,9 @@ export default function AutomationRules() {
           <FormField label="Rule Name" required>
             <Input value={form.name} onChange={e => setForm(f => ({ ...f, name: e.target.value }))} placeholder="e.g. Expiry reminder – 3 days before" />
           </FormField>
-          <FormField label="Event Key" required>
+          <FormField label="Event" required>
             <Select value={form.eventKey} onChange={e => setForm(f => ({ ...f, eventKey: e.target.value }))}>
-              {EVENT_KEYS.map(k => <option key={k} value={k}>{k}</option>)}
+              {EVENT_KEYS.map(k => <option key={k} value={k}>{eventLabel(k)}</option>)}
             </Select>
           </FormField>
           <div className="grid grid-cols-2 gap-3">
