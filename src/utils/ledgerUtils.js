@@ -72,7 +72,8 @@ export function computeCustomerLedger(customerId) {
   entries.reverse()
 
   const totalInvoiced = invoices.reduce((s, i) => s + (i.totalAmount || i.amount || 0), 0)
-  const totalPaid = payments.reduce((s, p) => s + (p.paid ?? p.amount ?? 0), 0)
+  const creditTotal = invoices.reduce((s, i) => s + (i.creditApplied || 0), 0)
+  const totalPaid = payments.reduce((s, p) => s + (p.paid ?? p.amount ?? 0), 0) + creditTotal
   const outstanding = invoices
     .filter(i => i.status !== 'paid')
     .reduce((s, i) => s + ((i.totalAmount || i.amount || 0) - (i.amountPaid || 0)), 0)
