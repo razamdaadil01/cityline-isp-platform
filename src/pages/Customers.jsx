@@ -2,16 +2,20 @@ import { useState, useMemo, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   UserPlus, Download, Filter, ChevronLeft, ChevronRight,
-  Search, X, ChevronDown, Users, Eye, Edit2, RefreshCw, MessageSquare, BellOff, AlertTriangle, CheckCircle,
+  Search, X, ChevronDown, Users, Eye, Edit2, RefreshCw, MessageSquare, Smartphone, Mail, BellOff, AlertTriangle, CheckCircle,
 } from 'lucide-react'
 import RowActionMenu from '../components/common/RowActionMenu'
 import Button from '../components/ui/Button'
 import Badge from '../components/ui/Badge'
 import Modal from '../components/ui/Modal'
-import { FormField, Textarea } from '../components/ui/FormInputs'
+import { FormField, Textarea, Select } from '../components/ui/FormInputs'
 import ColumnManager, { useColumnPrefs } from '../components/table/ColumnManager'
 import { getAllCustomers, subscribeCustomers, effectiveStatus } from '../data/customersData'
 import { logAudit } from '../data/auditLogStore'
+import { canSend } from '../utils/dndUtils'
+import { getTemplatesForChannel } from '../data/notificationTemplatesStore'
+import { addBroadcast } from '../data/broadcastsStore'
+import { render as renderTemplate } from '../utils/templateRender'
 import { getBadgesForCustomer, subscribeLoyaltyBadges, getLoyaltyBadges, colorFor } from '../data/loyaltyBadgesStore'
 import { exportCsv } from '../utils/csvExport'
 
@@ -171,8 +175,10 @@ export default function Customers() {
   const [filterLoyaltyBadge, setFilterLoyaltyBadge] = useState('')
   const [, setBadgesTick] = useState(0)
   useEffect(() => subscribeLoyaltyBadges(() => setBadgesTick(t => t + 1)), [])
-  const [bulkSmsOpen,     setBulkSmsOpen]     = useState(false)
-  const [bulkSmsMessage,  setBulkSmsMessage]  = useState('')
+  const [bulkMsgOpen,      setBulkMsgOpen]      = useState(false)
+  const [bulkMsgChannel,   setBulkMsgChannel]   = useState('SMS')
+  const [bulkMsgTemplateId, setBulkMsgTemplateId] = useState('')
+  const [bulkMsgText,      setBulkMsgText]      = useState('')
 
   // Drawer state (draft — only applied on "Apply Filters")
   const EMPTY_DRAFT = {
@@ -348,8 +354,8 @@ export default function Customers() {
               <Button variant="secondary" size="sm" icon={<Download size={14} />} onClick={handleExportSelected}>
                 Export ({selected.size})
               </Button>
-              <Button variant="secondary" size="sm" icon={<MessageSquare size={14} />} onClick={() => { setBulkSmsMessage(''); setBulkSmsOpen(true) }}>
-                Send SMS ({selected.size})
+              <Button variant="secondary" size="sm" icon={<MessageSquare size={14} />} onClick={() => { setBulkMsgText(''); setBulkMsgTemplateId(''); setBulkMsgChannel('SMS'); setBulkMsgOpen(true) }}>
+                Send Message ({selected.size})
               </Button>
             </>
           )}
@@ -833,42 +839,145 @@ export default function Customers() {
         </div>
       </div>
 
-      {bulkSmsOpen && (() => {
+      {bulkMsgOpen && (() => {
         const selectedCustomers = customers.filter(c => selected.has(c.id))
-        const dndSkipped = selectedCustomers.filter(c => c.dnd?.enabled)
-        const toSend = selectedCustomers.filter(c => !c.dnd?.enabled)
+        const templates = getTemplatesForChannel(bulkMsgChannel)
+        const selectedTmpl = templates.find(t => t.id === bulkMsgTemplateId) ?? null
+        const msgType = selectedTmpl?.messageType ?? 'Transactional'
+
+        // Compute skips
+        const dndSkipped   = selectedCustomers.filter(c => !canSend(c, msgType).allowed)
+        const emailSkipped = bulkMsgChannel === 'Email' ? selectedCustomers.filter(c => !c.email) : []
+        const skippedIds   = new Set([...dndSkipped, ...emailSkipped].map(c => c.id))
+        const toSend = selectedCustomers.filter(c => !skippedIds.has(c.id))
+
+        // Auto-fill message from template for first eligible customer
+        const previewCustomer = toSend[0] ?? selectedCustomers[0]
+
+        const BULK_CHANNELS = [
+          { key: 'SMS',      icon: Smartphone,    color: 'text-green-600'   },
+          { key: 'WhatsApp', icon: MessageSquare, color: 'text-emerald-600' },
+          { key: 'Email',    icon: Mail,          color: 'text-blue-600'    },
+        ]
+
+        const handleChannelChange = ch => {
+          setBulkMsgChannel(ch)
+          setBulkMsgTemplateId('')
+          setBulkMsgText('')
+        }
+        const handleTemplateChange = tid => {
+          setBulkMsgTemplateId(tid)
+          if (tid && previewCustomer) {
+            const tmpl = getTemplatesForChannel(bulkMsgChannel).find(t => t.id === tid)
+            if (tmpl) {
+              setBulkMsgText(renderTemplate(tmpl.body, {
+                customer_name: previewCustomer.name ?? '',
+                customer_id:   previewCustomer.id ?? '',
+                plan:          previewCustomer.plan ?? '',
+                company_name:  'Cityline Networks',
+              }))
+            }
+          } else {
+            setBulkMsgText('')
+          }
+        }
+
+        const handleSend = () => {
+          const text = bulkMsgText.trim()
+          if (!text) return
+          const preview = text.length > 80 ? `${text.slice(0, 80)}…` : text
+          const recipients = selectedCustomers.map(c => ({
+            customerId: c.id,
+            name:       c.name,
+            phone:      c.phone,
+            email:      c.email ?? null,
+            skipped:    skippedIds.has(c.id),
+            skipReason: skippedIds.has(c.id)
+              ? (!canSend(c, msgType).allowed ? 'DND' : 'No email')
+              : null,
+          }))
+          toSend.forEach(c => {
+            const recipient = bulkMsgChannel === 'Email' ? c.email : c.phone
+            logAudit({ module: bulkMsgChannel, action: 'Edit', details: `Bulk ${bulkMsgChannel} sent to ${recipient} for customer ${c.id}: ${preview}`, customerId: c.id })
+          })
+          dndSkipped.forEach(c => logAudit({ module: bulkMsgChannel, action: 'Edit', details: `Bulk ${bulkMsgChannel} skipped (DND) for ${c.id}`, customerId: c.id }))
+          emailSkipped.forEach(c => logAudit({ module: bulkMsgChannel, action: 'Edit', details: `Bulk ${bulkMsgChannel} skipped (no email) for ${c.id}`, customerId: c.id }))
+          addBroadcast({
+            channel:        bulkMsgChannel,
+            templateId:     selectedTmpl?.id ?? null,
+            templateName:   selectedTmpl?.name ?? 'Custom',
+            message:        text,
+            recipients,
+            skippedDnd:     dndSkipped.length,
+            skippedNoEmail: emailSkipped.length,
+            sentBy:         'admin@cityline.in',
+          })
+          setBulkMsgOpen(false)
+        }
+
         return (
-          <Modal isOpen title={`Send SMS to ${selectedCustomers.length} customer${selectedCustomers.length !== 1 ? 's' : ''}`} onClose={() => setBulkSmsOpen(false)}>
+          <Modal isOpen onClose={() => setBulkMsgOpen(false)}
+            title={`Send Message to ${selectedCustomers.length} customer${selectedCustomers.length !== 1 ? 's' : ''}`}
+            size="md"
+          >
             <div className="space-y-4">
+              {/* Channel tabs */}
+              <div className="flex gap-1 p-1 bg-gray-100 rounded-lg">
+                {BULK_CHANNELS.map(ch => (
+                  <button key={ch.key} onClick={() => handleChannelChange(ch.key)}
+                    className={`flex-1 flex items-center justify-center gap-1.5 py-1.5 rounded-md text-xs font-medium transition-colors
+                      ${bulkMsgChannel === ch.key ? 'bg-white shadow text-gray-900' : 'text-gray-500 hover:text-gray-700'}`}
+                  >
+                    <ch.icon size={12} className={bulkMsgChannel === ch.key ? ch.color : ''} />
+                    {ch.key}
+                  </button>
+                ))}
+              </div>
+
+              {/* Template picker */}
+              {templates.length > 0 && (
+                <FormField label="Template (optional)">
+                  <Select value={bulkMsgTemplateId} onChange={e => handleTemplateChange(e.target.value)}>
+                    <option value="">— Select a template —</option>
+                    {templates.map(t => (
+                      <option key={t.id} value={t.id}>{t.name} ({t.messageType})</option>
+                    ))}
+                  </Select>
+                </FormField>
+              )}
+
+              {/* Skip notices */}
               {dndSkipped.length > 0 && (
                 <div className="flex items-start gap-2 p-3 bg-red-50 border border-red-200 rounded-lg">
                   <BellOff size={14} className="text-red-500 shrink-0 mt-0.5" />
                   <p className="text-xs text-red-700">
-                    {dndSkipped.length} customer{dndSkipped.length !== 1 ? 's' : ''} skipped (DND) — only {toSend.length} will receive this message.
+                    {dndSkipped.length} customer{dndSkipped.length !== 1 ? 's' : ''} on DND will be skipped (Promotional only).
+                  </p>
+                </div>
+              )}
+              {emailSkipped.length > 0 && (
+                <div className="flex items-start gap-2 p-3 bg-amber-50 border border-amber-200 rounded-lg">
+                  <AlertTriangle size={14} className="text-amber-500 shrink-0 mt-0.5" />
+                  <p className="text-xs text-amber-700">
+                    {emailSkipped.length} customer{emailSkipped.length !== 1 ? 's' : ''} have no email and will be skipped.
                   </p>
                 </div>
               )}
               {toSend.length === 0 && (
                 <div className="flex items-center gap-2 p-3 bg-amber-50 border border-amber-200 rounded-lg">
                   <AlertTriangle size={14} className="text-amber-500 shrink-0" />
-                  <p className="text-xs text-amber-700">All selected customers are on DND. No messages can be sent.</p>
+                  <p className="text-xs text-amber-700">No eligible recipients. All selected customers will be skipped.</p>
                 </div>
               )}
-              <FormField label="Message" required>
-                <Textarea rows={4} placeholder="Type a message…" value={bulkSmsMessage} onChange={e => setBulkSmsMessage(e.target.value)} />
+
+              {/* Message */}
+              <FormField label={`Message${previewCustomer ? ` (preview for ${previewCustomer.name})` : ''}`} required>
+                <Textarea rows={4} placeholder="Type a message…" value={bulkMsgText} onChange={e => setBulkMsgText(e.target.value)} />
               </FormField>
+
               <div className="flex justify-end gap-2 pt-1">
-                <Button variant="secondary" size="sm" onClick={() => setBulkSmsOpen(false)}>Cancel</Button>
-                <Button size="sm" disabled={!bulkSmsMessage.trim() || toSend.length === 0}
-                  onClick={() => {
-                    const preview = bulkSmsMessage.trim().length > 80 ? bulkSmsMessage.trim().slice(0, 80) + '…' : bulkSmsMessage.trim()
-                    toSend.forEach(c => logAudit({ module: 'Customers', action: 'Edit', details: `Bulk SMS sent to ${c.phone} for customer ${c.id}: ${preview}`, customerId: c.id }))
-                    if (dndSkipped.length > 0) {
-                      dndSkipped.forEach(c => logAudit({ module: 'Customers', action: 'Edit', details: `Bulk SMS skipped (DND) for ${c.id}`, customerId: c.id }))
-                    }
-                    setBulkSmsOpen(false)
-                  }}
-                >
+                <Button variant="secondary" size="sm" onClick={() => setBulkMsgOpen(false)}>Cancel</Button>
+                <Button size="sm" disabled={!bulkMsgText.trim() || toSend.length === 0} onClick={handleSend}>
                   Send to {toSend.length}
                 </Button>
               </div>

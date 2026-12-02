@@ -48,6 +48,7 @@ import {
   Cpu,
   Wallet,
   GitBranch,
+  Bell,
 } from 'lucide-react'
 
 const NAV_ITEMS = [
@@ -140,7 +141,14 @@ const NAV_ITEMS = [
       { label: 'Departments', icon: Building2,  to: '/users/departments' },
     ],
   },
-  { label: 'Settings',         icon: Settings,        to: '/settings',          exact: true },
+  {
+    label: 'Settings',         icon: Settings,        to: '/settings',          exact: true,
+    children: [
+      { label: 'General Settings',    icon: Settings,  to: '/settings',                   exact: true },
+      { label: 'Notification Settings', icon: Bell,    to: '/notification-settings' },
+      { label: 'Message Templates',   icon: FileText,  to: '/settings/message-templates' },
+    ],
+  },
 ]
 
 export default function Sidebar({ collapsed }) {

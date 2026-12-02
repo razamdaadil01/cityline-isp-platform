@@ -5930,7 +5930,7 @@ function LoyaltyBadgesTab() {
                       onClick={() => toggleLoyaltyBadge(badge.id)}
                       className={`relative w-10 h-5 rounded-full transition-colors duration-200 ${badge.active ? 'bg-brand-blue' : 'bg-gray-200'}`}
                     >
-                      <span className={`absolute top-0.5 w-4 h-4 bg-white rounded-full shadow transition-transform duration-200 ${badge.active ? 'translate-x-5' : 'translate-x-0.5'}`} />
+                      <span className={`absolute top-0.5 left-0.5 w-4 h-4 bg-white rounded-full shadow transition-transform duration-200 ${badge.active ? 'translate-x-5' : 'translate-x-0'}`} />
                     </button>
                   </td>
                   <td className="px-4 py-3">
@@ -6018,7 +6018,7 @@ function LoyaltyBadgesTab() {
                 onClick={() => setForm(f => ({ ...f, active: !f.active }))}
                 className={`relative w-10 h-5 rounded-full transition-colors duration-200 ${form.active ? 'bg-brand-blue' : 'bg-gray-200'}`}
               >
-                <span className={`absolute top-0.5 w-4 h-4 bg-white rounded-full shadow transition-transform duration-200 ${form.active ? 'translate-x-5' : 'translate-x-0.5'}`} />
+                <span className={`absolute top-0.5 left-0.5 w-4 h-4 bg-white rounded-full shadow transition-transform duration-200 ${form.active ? 'translate-x-5' : 'translate-x-0'}`} />
               </button>
             </div>
           </div>
