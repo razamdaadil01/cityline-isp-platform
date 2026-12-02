@@ -54,6 +54,12 @@ import { hasSettlementForCustomer } from './settlementStore'
 // case for an ISP — and only set on a handful, split across both seeded
 // partners.js records, standing in for customers who signed up through
 // that specific channel.
+function _relDate(n) {
+  const d = new Date()
+  d.setDate(d.getDate() + n)
+  return d.toISOString().slice(0, 10)
+}
+
 const _RAW_CUSTOMERS = [
   {
     id: 'RES-2026-0001', name: 'Rajan Mehta', phone: '9876543210', plan: 'FTTH 100Mbps',
@@ -149,8 +155,8 @@ const _RAW_CUSTOMERS = [
   { id: 'RES-2026-0030', name: 'Ramesh Iyengar',    phone: '9445012378', plan: 'FTTH 100Mbps',    status: 'Pending Disconnection', zone: 'Andheri East',  area: 'Andheri',      network: 'OLT-AE-02', expiry: '2026-05-15', services: ['Broadband'], cafStatus: 'Approved', createdOn: '10 May 2024', storeId: 'STR-002' },
   // Demo customers for Process Renewals — RES-2026-0031 has enough credit to
   // auto-renew (credit ≥ plan price); RES-2026-0032 does not (invoice raised).
-  { id: 'RES-2026-0031', name: 'Kiran Joshi',       phone: '9345000111', plan: 'FTTH 40Mbps',     status: 'active',    zone: 'Andheri West',  area: 'Andheri',      network: 'OLT-AW-01', expiry: '2026-11-28', services: ['Broadband'], cafStatus: 'Approved', createdOn: '28 Nov 2025', storeId: 'STR-002', creditBalance: 1000, autoRenew: true },
-  { id: 'RES-2026-0032', name: 'Pradeep Nair',      phone: '9345000222', plan: 'FTTB 50Mbps',     status: 'active',    zone: 'Borivali',      area: 'Borivali',     network: 'OLT-BV-01', expiry: '2026-12-01', services: ['Broadband'], cafStatus: 'Approved', createdOn: '01 Dec 2025', storeId: 'STR-001', creditBalance: 0,    autoRenew: true },
+  { id: 'RES-2026-0031', name: 'Kiran Joshi',       phone: '9345000111', plan: 'FTTH 40Mbps',     status: 'active',    zone: 'Andheri West',  area: 'Andheri',      network: 'OLT-AW-01', expiry: _relDate(1), services: ['Broadband'], cafStatus: 'Approved', createdOn: '28 Nov 2025', storeId: 'STR-002', creditBalance: 1000, autoRenew: true },
+  { id: 'RES-2026-0032', name: 'Pradeep Nair',      phone: '9345000222', plan: 'FTTB 50Mbps',     status: 'active',    zone: 'Borivali',      area: 'Borivali',     network: 'OLT-BV-01', expiry: _relDate(0), services: ['Broadband'], cafStatus: 'Approved', createdOn: '01 Dec 2025', storeId: 'STR-001', creditBalance: 0,    autoRenew: true },
 ]
 
 // Monthly price lookup by plan name — used only for seed data; real customers

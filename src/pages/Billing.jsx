@@ -1070,7 +1070,8 @@ function processRenewalRows(rows) {
       return { ...row, done: 'renewed', newExpiry, invoiceNo: invoice.no }
     } else {
       logAudit({ module: 'Billing', action: 'Invoice Raised', details: `Renewal invoice raised: ${customer.name} (${customer.id}) — ${customer.plan} — ₹${amount} — Due: ${dueDate}`, customerId: customer.id })
-      return { ...row, done: 'invoiced', invoiceNo: invoice.no }
+      logAudit({ module: 'SMS', action: 'SMS', details: `Your Cityline plan ${customer.plan} has expired. Invoice ${invoice.no} of ₹${amount} is due by ${dueDate}.`, customerId: customer.id })
+      return { ...row, done: 'invoiced', invoiceNo: invoice.no, smsSent: true }
     }
   })
 }
@@ -1177,7 +1178,7 @@ function ProcessRenewalModal({ onClose }) {
                     <td className="px-3 py-2.5">
                       {r.done === 'renewed'
                         ? <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-700"><CheckCircle2 size={11} />Renewed → {r.newExpiry}</span>
-                        : <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold bg-amber-100 text-amber-700"><Receipt size={11} />Invoice raised</span>
+                        : <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold bg-amber-100 text-amber-700"><Receipt size={11} />Invoice raised{r.smsSent && <span className="ml-1 text-blue-600">· Reminder sent</span>}</span>
                       }
                     </td>
                   </tr>
