@@ -2,7 +2,7 @@ import { useState, useEffect, useRef, useMemo } from 'react'
 import { useParams, useNavigate, Navigate } from 'react-router-dom'
 import {
   ArrowLeft, Wifi, WifiOff, Phone, Mail, MapPin, Eye, EyeOff,
-  Ticket, MessageSquare, Ban, AlertTriangle, FileText, Download,
+  Ticket, MessageSquare, Smartphone, Ban, AlertTriangle, FileText, Download,
   CheckCircle, XCircle, Clock, Cpu, Activity, Radio,
   ChevronRight, Edit2, Plus, Signal, Network, Server, Copy,
   LayoutGrid, List, RotateCcw, AlertOctagon, Zap, RefreshCw, MoreVertical, X, Search,
@@ -51,6 +51,9 @@ import { getPaymentsForCustomer, subscribePayments, recordPayment } from '../dat
 import { getPlans } from '../data/packagesStore'
 import { getCompanyEntity, getEntityState } from '../data/companyEntities'
 import { getGeneralSettings } from '../data/generalSettingsStore'
+import { canSend } from '../utils/dndUtils'
+import { getTemplatesForChannel } from '../data/notificationTemplatesStore'
+import { render as renderTemplate } from '../utils/templateRender'
 import { renewSubscription, changePlan } from '../utils/subscriptionUtils'
 import { getTr069DeviceByCustomerId } from '../data/tr069Store'
 import {
@@ -484,7 +487,7 @@ function DocumentViewModal({ doc, onClose }) {
   )
 }
 
-function ProfileTab({ customer: initCustomer, notes, setNotes, onSendSms }) {
+function ProfileTab({ customer: initCustomer, notes, setNotes, onSendMessage }) {
   const navigate = useNavigate()
   const [cust, setCust] = useState(initCustomer)
   const [showPass, setShowPass] = useState(false)
@@ -1165,8 +1168,8 @@ function ProfileTab({ customer: initCustomer, notes, setNotes, onSendSms }) {
             >
               Raise Ticket
             </Button>
-            <Button variant="secondary" size="sm" icon={<MessageSquare size={13} />} className="w-full justify-start" onClick={onSendSms}>
-              Send SMS
+            <Button variant="secondary" size="sm" icon={<MessageSquare size={13} />} className="w-full justify-start" onClick={onSendMessage}>
+              Send Message
             </Button>
             <Button variant="secondary" size="sm" icon={<FileText size={13} />} className="w-full justify-start"
               onClick={() => {
@@ -4053,72 +4056,133 @@ function RecordingsTab() {
 // fake-success toast, Send logs a real, inspectable entry to this customer's
 // Activity Log and the Audit Log, then shows a toast that says so plainly.
 
-const SMS_TEMPLATES = [
-  { label: 'Payment Reminder', text: 'Dear customer, this is a reminder that your payment is currently overdue. Please clear your outstanding balance to avoid service interruption.' },
-  { label: 'Service Update', text: 'Dear customer, we wanted to update you on your service. Our team will reach out if any further action is needed on your end.' },
+const MSG_CHANNELS = [
+  { key: 'SMS',      icon: Smartphone,    color: 'text-green-600'   },
+  { key: 'WhatsApp', icon: MessageSquare, color: 'text-emerald-600' },
+  { key: 'Email',    icon: Mail,          color: 'text-blue-600'    },
 ]
 
-function SendSmsModal({ isOpen, customer, onClose, onSend }) {
+function SendMessageModal({ isOpen, customer, onClose, onSend }) {
+  const [channel, setChannel] = useState('SMS')
+  const [templateId, setTemplateId] = useState('')
   const [message, setMessage] = useState('')
-  const [msgType, setMsgType] = useState('Transactional')
 
-  useEffect(() => { if (isOpen) { setMessage(''); setMsgType('Transactional') } }, [isOpen])
+  useEffect(() => {
+    if (isOpen) { setChannel('SMS'); setTemplateId(''); setMessage('') }
+  }, [isOpen])
 
-  const isDnd = customer?.dnd?.enabled
-  const blockedByDnd = isDnd && msgType === 'Promotional'
+  const templates = getTemplatesForChannel(channel)
+
+  useEffect(() => {
+    setTemplateId('')
+    setMessage('')
+  }, [channel])
+
+  const selectedTmpl = templates.find(t => t.id === templateId) ?? null
+  const msgType = selectedTmpl?.messageType ?? 'Transactional'
+
+  useEffect(() => {
+    if (!selectedTmpl) return
+    const vars = {
+      customer_name: customer?.name ?? '',
+      customer_id:   customer?.id ?? '',
+      plan:          customer?.plan ?? '',
+      amount:        '',
+      company_name:  'Cityline Networks',
+    }
+    setMessage(renderTemplate(selectedTmpl.body, vars))
+  }, [selectedTmpl, customer])
+
+  const dndCheck = canSend(customer, msgType)
+  const noEmail  = channel === 'Email' && !customer?.email
+  const canSubmit = message.trim() && dndCheck.allowed && !noEmail
 
   return (
     <Modal
       isOpen={isOpen}
       onClose={onClose}
-      title="Send SMS"
-      size="sm"
+      title="Send Message"
+      size="md"
       footer={
         <>
           <Button variant="secondary" size="sm" onClick={onClose}>Cancel</Button>
-          <Button size="sm" onClick={() => onSend(message, msgType)} disabled={!message.trim() || blockedByDnd}>Send</Button>
+          <Button size="sm" onClick={() => onSend(channel, message, msgType)} disabled={!canSubmit}>
+            Send {channel}
+          </Button>
         </>
       }
     >
       <div className="space-y-4">
-        <FormField label="Recipient">
-          <Input value={customer?.phone ?? ''} disabled />
-        </FormField>
-        <FormField label="Message Type">
-          <Select value={msgType} onChange={e => setMsgType(e.target.value)}>
-            <option value="Transactional">Transactional (payment reminders, invoices, OTPs, service updates)</option>
-            <option value="Promotional">Promotional (offers, campaigns, marketing)</option>
-          </Select>
-        </FormField>
-        {isDnd && msgType === 'Promotional' && (
-          <div className="flex items-start gap-2 px-3 py-2.5 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700">
-            <BellOff size={14} className="shrink-0 mt-0.5" />
-            Customer is on DND – promotional messages are blocked.
-          </div>
-        )}
-        {isDnd && msgType === 'Transactional' && (
-          <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-gray-50 border border-gray-200 text-xs text-gray-500">
-            <CheckCircle size={12} className="shrink-0 text-emerald-500" />
-            Transactional – allowed under DND.
-          </div>
-        )}
-        <FormField label="Message" required>
-          <Textarea value={message} onChange={e => setMessage(e.target.value)} rows={4} placeholder="Type a message…" />
-        </FormField>
-        <div className="flex flex-wrap gap-2">
-          {SMS_TEMPLATES.map(t => (
+        {/* Channel tabs */}
+        <div className="flex gap-1 p-1 bg-gray-100 rounded-lg">
+          {MSG_CHANNELS.map(ch => (
             <button
-              key={t.label} type="button" onClick={() => { setMessage(t.text); setMsgType('Transactional') }}
-              className="px-2.5 py-1 rounded-lg text-xs font-medium bg-brand-blue/5 text-brand-blue border border-brand-blue/20 hover:bg-brand-blue/10 transition-colors"
+              key={ch.key}
+              onClick={() => setChannel(ch.key)}
+              className={`flex-1 flex items-center justify-center gap-1.5 py-1.5 rounded-md text-xs font-medium transition-colors
+                ${channel === ch.key ? 'bg-white shadow text-gray-900' : 'text-gray-500 hover:text-gray-700'}`}
             >
-              {t.label}
+              <ch.icon size={12} className={channel === ch.key ? ch.color : ''} />
+              {ch.key}
             </button>
           ))}
         </div>
+
+        {/* Recipient */}
+        <FormField label="Recipient">
+          <Input
+            value={channel === 'Email' ? (customer?.email ?? '—') : (customer?.phone ?? '—')}
+            disabled
+          />
+        </FormField>
+
+        {noEmail && (
+          <div className="flex items-start gap-2 px-3 py-2.5 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-700">
+            <AlertTriangle size={14} className="shrink-0 mt-0.5" />
+            This customer has no email address — Email cannot be sent.
+          </div>
+        )}
+
+        {/* Template picker */}
+        {templates.length > 0 && (
+          <FormField label="Template (optional)">
+            <Select value={templateId} onChange={e => setTemplateId(e.target.value)}>
+              <option value="">— Select a template —</option>
+              {templates.map(t => (
+                <option key={t.id} value={t.id}>{t.name} ({t.messageType})</option>
+              ))}
+            </Select>
+          </FormField>
+        )}
+
+        {/* DND notice */}
+        {!dndCheck.allowed && (
+          <div className="flex items-start gap-2 px-3 py-2.5 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700">
+            <BellOff size={14} className="shrink-0 mt-0.5" />
+            {dndCheck.reason}
+          </div>
+        )}
+        {customer?.dnd?.enabled && dndCheck.allowed && (
+          <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-gray-50 border border-gray-200 text-xs text-gray-500">
+            <CheckCircle size={12} className="shrink-0 text-emerald-500" />
+            {dndCheck.reason}
+          </div>
+        )}
+
+        {/* Message body */}
+        <FormField label="Message" required>
+          <Textarea
+            value={message}
+            onChange={e => setMessage(e.target.value)}
+            rows={4}
+            placeholder="Type a message…"
+            disabled={!dndCheck.allowed || noEmail}
+          />
+        </FormField>
+
         <div className="flex items-start gap-2 px-3 py-2.5 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-700">
           <AlertTriangle size={14} className="shrink-0 mt-0.5" />
-          This app has no SMS gateway connected. Sending logs the message to this customer's
-          Activity Log for record-keeping — it is not actually delivered.
+          No gateway connected — sending logs the message to Activity Log only.
         </div>
       </div>
     </Modal>
@@ -4926,8 +4990,8 @@ export default function CustomerDetail() {
 
   const [settlementModalOpen, setSettlementModalOpen] = useState(false)
   const [disconnectModalOpen, setDisconnectModalOpen] = useState(false)
-  const [smsModalOpen, setSmsModalOpen] = useState(false)
-  const [smsToast, setSmsToast] = useState(null)
+  const [msgModalOpen, setMsgModalOpen] = useState(false)
+  const [msgToast, setMsgToast] = useState(null)
   const [activationModalOpen, setActivationModalOpen] = useState(false)
   const [activationError, setActivationError] = useState(null)
   const [activationSuccessData, setActivationSuccessData] = useState(null)
@@ -5076,21 +5140,23 @@ export default function CustomerDetail() {
     })
   }
 
-  function handleSendSms(message, type = 'Transactional') {
+  function handleSendMessage(channel, message, type = 'Transactional') {
     const text = message.trim()
     if (!text) return
-    if (customer.dnd?.enabled && type === 'Promotional') {
-      logAudit({ module: 'Customers', action: 'Edit', details: `Promotional SMS blocked (DND) for ${id}: ${text.length > 80 ? text.slice(0, 80) + '…' : text}`, customerId: id })
-      setSmsModalOpen(false)
-      setSmsToast('Promotional SMS blocked — customer is on DND.')
-      setTimeout(() => setSmsToast(null), 3000)
+    const { allowed } = canSend(customer, type)
+    if (!allowed) {
+      logAudit({ module: channel, action: 'Edit', details: `Promotional ${channel} blocked (DND) for ${id}`, customerId: id })
+      setMsgModalOpen(false)
+      setMsgToast(`Promotional ${channel} blocked — customer is on DND.`)
+      setTimeout(() => setMsgToast(null), 3000)
       return
     }
+    const recipient = channel === 'Email' ? customer.email : customer.phone
     const preview = text.length > 80 ? `${text.slice(0, 80)}…` : text
-    logAudit({ module: 'Customers', action: 'Edit', details: `${type} SMS sent to ${customer.phone} for customer ${id}: ${preview}`, customerId: id })
-    setSmsModalOpen(false)
-    setSmsToast('SMS logged to Activity — no SMS gateway connected to actually deliver it.')
-    setTimeout(() => setSmsToast(null), 3000)
+    logAudit({ module: channel, action: 'Edit', details: `${type} ${channel} sent to ${recipient} for customer ${id}: ${preview}`, customerId: id })
+    setMsgModalOpen(false)
+    setMsgToast(`${channel} logged to Activity — no gateway connected to actually deliver it.`)
+    setTimeout(() => setMsgToast(null), 3000)
   }
 
   function handleStatusConfirm({ reason, requestedDate }) {
@@ -5337,8 +5403,8 @@ export default function CustomerDetail() {
             >
               Raise Ticket
             </Button>
-            <Button variant="secondary" size="sm" icon={<MessageSquare size={13} />} onClick={() => setSmsModalOpen(true)}>
-              Send SMS
+            <Button variant="secondary" size="sm" icon={<MessageSquare size={13} />} onClick={() => setMsgModalOpen(true)}>
+              Send Message
             </Button>
             {!isTerminated && (
               <Button
@@ -5470,7 +5536,7 @@ export default function CustomerDetail() {
 
         {/* Tab content */}
         <div className="p-5 sm:p-6">
-          {activeTab === 'Profile'         && <ProfileTab  customer={customer} notes={notes} setNotes={setNotes} onSendSms={() => setSmsModalOpen(true)} />}
+          {activeTab === 'Profile'         && <ProfileTab  customer={customer} notes={notes} setNotes={setNotes} onSendMessage={() => setMsgModalOpen(true)} />}
           {activeTab === 'Package Details' && <PackagesTab customer={customer} />}
           {activeTab === 'Finance'         && <FinanceTab  customer={customer} />}
           {activeTab === 'Tickets'         && <TicketsTab customer={customer} />}
@@ -5506,16 +5572,16 @@ export default function CustomerDetail() {
           This sets the customer's status back to Active, restoring their services.
         </p>
       </Modal>
-      <SendSmsModal
-        isOpen={smsModalOpen}
+      <SendMessageModal
+        isOpen={msgModalOpen}
         customer={customer}
-        onClose={() => setSmsModalOpen(false)}
-        onSend={handleSendSms}
+        onClose={() => setMsgModalOpen(false)}
+        onSend={handleSendMessage}
       />
-      {smsToast && (
+      {msgToast && (
         <div className="fixed bottom-6 right-6 z-50 bg-gray-900 text-white text-sm px-4 py-3 rounded-xl shadow-xl flex items-center gap-2">
           <CheckCircle size={15} className="text-emerald-400 shrink-0" />
-          {smsToast}
+          {msgToast}
         </div>
       )}
       <ScheduleHardwareRecoveryModal
