@@ -153,7 +153,7 @@ const NAV_ITEMS = [
       { label: 'Form Templates',            icon: ClipboardList, to: '/form-templates' },
       { label: 'Broadcast History',         icon: BarChart2,    to: '/broadcasts' },
       { label: 'Message Log',               icon: MessageSquare, to: '/messages' },
-      { label: 'Sales Targets & Incentives',icon: Target,        to: '/settings/sales-targets' },
+      { label: 'Targets & Incentives',       icon: Target,        to: '/settings/sales-targets' },
     ],
   },
 ]
