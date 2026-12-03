@@ -5,6 +5,9 @@
 let _settings = {
   salesResidential: 200,
   salesCorporate: 1000,
+  engineerTicket: 30,
+  engineerInstallation: 150,
+  engineerRecovery: 50,
 }
 
 const _listeners = []

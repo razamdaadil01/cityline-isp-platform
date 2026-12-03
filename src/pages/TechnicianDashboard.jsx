@@ -10,7 +10,7 @@ import markerIcon from 'leaflet/dist/images/marker-icon.png'
 import markerShadow from 'leaflet/dist/images/marker-shadow.png'
 import {
   Search, ChevronDown, Users, ClipboardList, HeadphonesIcon, Package, Wrench,
-  Eye, Lock, MapPin, AlertTriangle, X, Route,
+  Eye, Lock, MapPin, AlertTriangle, X, Route, ChevronLeft, ChevronRight,
 } from 'lucide-react'
 import Badge from '../components/ui/Badge'
 import Button from '../components/ui/Button'
@@ -20,7 +20,9 @@ import { getAllTechnicians } from '../data/technicianHelpers'
 import { subscribeUsers } from '../data/userStore'
 import { getInstallations, subscribeInstallations, FIELD_ENGINEERS } from '../data/installationsStore'
 import { getRecoveries, subscribeRecoveries, RECOVERY_STATUS_CFG } from '../data/customerRecoveryStore'
-import { getTickets, subscribeTickets, technicianWorkload, CLOSED_STATUSES } from '../data/ticketsStore'
+import { getTickets, subscribeTickets, technicianWorkload, CLOSED_STATUSES, TECHNICIANS } from '../data/ticketsStore'
+import { subscribeIncentiveSettings } from '../data/incentiveSettingsStore'
+import { computeEngineerIncentive, computeMTTR } from '../utils/incentiveCalc'
 import { getAssignments, subscribeAssignments } from '../data/assignmentStore'
 import { getAssets, subscribeAssets } from '../data/assetStore'
 import { getAssetRepairs, subscribeAssetRepairs } from '../data/assetRepairStore'
@@ -66,6 +68,19 @@ function toISO(ddmmyyyy) {
   if (!ddmmyyyy) return ''
   const [d, m, y] = ddmmyyyy.split('-')
   return `${y}-${m}-${d}`
+}
+
+function _incPrevPeriod(period) {
+  const [y, m] = period.split('-').map(Number)
+  return m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, '0')}`
+}
+function _incNextPeriod(period) {
+  const [y, m] = period.split('-').map(Number)
+  return m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, '0')}`
+}
+function _incFormatPeriod(period) {
+  const [y, m] = period.split('-')
+  return new Date(Number(y), Number(m) - 1, 1).toLocaleString('default', { month: 'long', year: 'numeric' })
 }
 
 // ── Stat card (matches UserManagement.jsx's own local StatCard pattern) ──
@@ -208,6 +223,77 @@ function TechnicianDetailModal({ isOpen, onClose, row }) {
   )
 }
 
+// ── Engineer incentive detail modal ──────────────────────────────────────
+
+function EngineerIncModal({ isOpen, onClose, name, inc, mttr, period }) {
+  if (!inc) return null
+  const typeLabel = { ticket: 'Ticket', install: 'Installation', recovery: 'Recovery' }
+  const typeBadge = { ticket: 'blue', install: 'green', recovery: 'purple' }
+  return (
+    <Modal isOpen={isOpen} onClose={onClose} title={`${name} — ${_incFormatPeriod(period)}`} size="lg"
+      footer={<Button onClick={onClose}>Close</Button>}>
+      <div className="space-y-4 p-1">
+        <div className="grid grid-cols-4 gap-3 text-center">
+          <div className="bg-emerald-50 rounded-xl p-3">
+            <p className="text-xl font-bold text-emerald-700">₹{inc.earnedAmount.toLocaleString()}</p>
+            <p className="text-xs text-gray-500">Total Earned</p>
+          </div>
+          <div className="bg-blue-50 rounded-xl p-3">
+            <p className="text-xl font-bold text-blue-700">₹{inc.ticketEarnedAmount.toLocaleString()}</p>
+            <p className="text-xs text-gray-500">Tickets</p>
+          </div>
+          <div className="bg-green-50 rounded-xl p-3">
+            <p className="text-xl font-bold text-green-700">₹{inc.installEarnedAmount.toLocaleString()}</p>
+            <p className="text-xs text-gray-500">Installs</p>
+          </div>
+          <div className="bg-purple-50 rounded-xl p-3">
+            <p className="text-xl font-bold text-purple-700">₹{inc.recoveryEarnedAmount.toLocaleString()}</p>
+            <p className="text-xs text-gray-500">Recoveries</p>
+          </div>
+        </div>
+        {mttr !== null && (
+          <p className="text-xs text-gray-500">Avg resolution time (MTTR): <span className="font-semibold text-gray-800">{mttr}h</span></p>
+        )}
+        {inc.rows.length === 0 ? (
+          <p className="text-sm text-gray-400 text-center py-4">No completed jobs in this period.</p>
+        ) : (
+          <div className="border border-gray-200 rounded-lg overflow-hidden">
+            <table className="w-full text-sm">
+              <thead className="bg-gray-50 border-b border-gray-100">
+                <tr>
+                  <th className="px-3 py-2 text-left font-semibold text-gray-600 text-xs">ID</th>
+                  <th className="px-3 py-2 text-left font-semibold text-gray-600 text-xs">Type</th>
+                  <th className="px-3 py-2 text-left font-semibold text-gray-600 text-xs">Description</th>
+                  <th className="px-3 py-2 text-center font-semibold text-gray-600 text-xs">Date</th>
+                  <th className="px-3 py-2 text-right font-semibold text-gray-600 text-xs">Amount</th>
+                </tr>
+              </thead>
+              <tbody>
+                {inc.rows.map(r => (
+                  <tr key={r.id} className="border-b border-gray-100 last:border-0">
+                    <td className="px-3 py-2 text-xs font-mono text-gray-500">{r.id}</td>
+                    <td className="px-3 py-2">
+                      <Badge variant={typeBadge[r.type] ?? 'gray'} size="sm">{typeLabel[r.type] ?? r.type}</Badge>
+                    </td>
+                    <td className="px-3 py-2 text-xs text-gray-700 max-w-[180px] truncate" title={r.label}>
+                      {r.label}
+                      {!r.eligible && <span className="ml-1 text-red-500 text-[10px]">({r.reason})</span>}
+                    </td>
+                    <td className="px-3 py-2 text-xs text-gray-500 text-center">{r.date}</td>
+                    <td className={`px-3 py-2 text-xs font-semibold text-right ${r.eligible ? 'text-emerald-700' : 'text-gray-400 line-through'}`}>
+                      ₹{r.amount}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+    </Modal>
+  )
+}
+
 // ── Main page ─────────────────────────────────────────────────────────────
 
 export default function TechnicianDashboard() {
@@ -225,6 +311,13 @@ export default function TechnicianDashboard() {
   // beyond being a dependency.
   const [ticketsVersion, setTicketsVersion] = useState(0)
 
+  const [incPeriod, setIncPeriod] = useState(() => {
+    const d = new Date()
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
+  })
+  const [incDetailRow, setIncDetailRow] = useState(null)
+  const [incSettingsVer, setIncSettingsVer] = useState(0)
+
   useEffect(() => subscribeUsers(() => setTechnicians(getAllTechnicians())), [])
   useEffect(() => subscribeInstallations(setInstallations), [])
   useEffect(() => subscribeRecoveries(setRecoveries), [])
@@ -232,6 +325,7 @@ export default function TechnicianDashboard() {
   useEffect(() => subscribeAssets(setAssets), [])
   useEffect(() => subscribeAssetRepairs(setRepairs), [])
   useEffect(() => subscribeTickets(() => setTicketsVersion(n => n + 1)), [])
+  useEffect(() => subscribeIncentiveSettings(() => setIncSettingsVer(n => n + 1)), [])
 
   const [search, setSearch] = useState('')
   const [zoneFilter, setZoneFilter] = useState('')
@@ -276,6 +370,12 @@ export default function TechnicianDashboard() {
       }
     })
   }, [technicians, installations, recoveries, assignments, assets, repairs, ticketsVersion])
+
+  const incData = useMemo(() => TECHNICIANS.map(name => ({
+    name,
+    inc: computeEngineerIncentive(name, incPeriod),
+    mttr: computeMTTR(name, incPeriod),
+  })), [incPeriod, incSettingsVer, ticketsVersion])
 
   const totalTechnicians = techStats.length
   const onJobCount = techStats.filter(t => t.activeJobCount > 0).length
@@ -559,7 +659,78 @@ export default function TechnicianDashboard() {
         )}
       </div>
 
+      {/* Engineer Incentives */}
+      <div className="bg-white rounded-xl border border-surface-border shadow-card overflow-hidden">
+        <div className="flex items-center justify-between px-5 py-4 border-b border-surface-border">
+          <div>
+            <h2 className="text-base font-bold text-gray-900">Engineer Incentives</h2>
+            <p className="text-xs text-gray-400 mt-0.5">Monthly ticket, installation &amp; recovery incentives per technician</p>
+          </div>
+          <div className="flex items-center gap-1">
+            <button onClick={() => setIncPeriod(_incPrevPeriod(incPeriod))}
+              className="p-1 rounded hover:bg-gray-100 text-gray-500 transition-colors">
+              <ChevronLeft size={16} />
+            </button>
+            <span className="text-sm font-semibold text-gray-800 w-36 text-center">{_incFormatPeriod(incPeriod)}</span>
+            <button onClick={() => setIncPeriod(_incNextPeriod(incPeriod))}
+              className="p-1 rounded hover:bg-gray-100 text-gray-500 transition-colors">
+              <ChevronRight size={16} />
+            </button>
+          </div>
+        </div>
+        <table className="w-full text-sm">
+          <thead>
+            <tr className="border-b border-surface-border bg-gray-50/60">
+              <th className="px-4 py-3 text-left font-semibold text-gray-600">Technician</th>
+              <th className="px-4 py-3 text-right font-semibold text-gray-600">Tickets ₹</th>
+              <th className="px-4 py-3 text-right font-semibold text-gray-600">Installs ₹</th>
+              <th className="px-4 py-3 text-right font-semibold text-gray-600">Recovery ₹</th>
+              <th className="px-4 py-3 text-right font-semibold text-gray-600">Total Earned</th>
+              <th className="px-4 py-3 text-center font-semibold text-gray-600">Not Eligible</th>
+            </tr>
+          </thead>
+          <tbody>
+            {incData.map(({ name, inc }) => (
+              <tr key={name}
+                onClick={() => setIncDetailRow({ name, inc, mttr: incData.find(r => r.name === name)?.mttr ?? null })}
+                className="border-b border-surface-border hover:bg-gray-50 cursor-pointer transition-colors">
+                <td className="px-4 py-3 font-medium text-gray-900">{name}</td>
+                <td className="px-4 py-3 text-right text-gray-700">₹{inc.ticketEarnedAmount}</td>
+                <td className="px-4 py-3 text-right text-gray-700">₹{inc.installEarnedAmount}</td>
+                <td className="px-4 py-3 text-right text-gray-700">₹{inc.recoveryEarnedAmount}</td>
+                <td className="px-4 py-3 text-right font-bold text-emerald-700">₹{inc.earnedAmount.toLocaleString()}</td>
+                <td className="px-4 py-3 text-center">
+                  {inc.notEligibleCount > 0
+                    ? <Badge variant="red" size="sm">{inc.notEligibleCount}</Badge>
+                    : <span className="text-gray-300">—</span>}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+          <tfoot>
+            <tr className="bg-gray-50/80 border-t-2 border-gray-200">
+              <td className="px-4 py-3 font-bold text-gray-700">Team Total</td>
+              <td className="px-4 py-3 text-right font-bold text-gray-700">₹{incData.reduce((s, r) => s + r.inc.ticketEarnedAmount, 0)}</td>
+              <td className="px-4 py-3 text-right font-bold text-gray-700">₹{incData.reduce((s, r) => s + r.inc.installEarnedAmount, 0)}</td>
+              <td className="px-4 py-3 text-right font-bold text-gray-700">₹{incData.reduce((s, r) => s + r.inc.recoveryEarnedAmount, 0)}</td>
+              <td className="px-4 py-3 text-right font-bold text-emerald-700">₹{incData.reduce((s, r) => s + r.inc.earnedAmount, 0).toLocaleString()}</td>
+              <td className="px-4 py-3 text-center font-bold text-gray-700">
+                {incData.reduce((s, r) => s + r.inc.notEligibleCount, 0) || <span className="text-gray-300">—</span>}
+              </td>
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+
       <TechnicianDetailModal isOpen={!!detailRow} onClose={() => setDetailRow(null)} row={detailRow} />
+      <EngineerIncModal
+        isOpen={!!incDetailRow}
+        onClose={() => setIncDetailRow(null)}
+        name={incDetailRow?.name}
+        inc={incDetailRow?.inc}
+        mttr={incDetailRow?.mttr ?? null}
+        period={incPeriod}
+      />
     </div>
   )
 }

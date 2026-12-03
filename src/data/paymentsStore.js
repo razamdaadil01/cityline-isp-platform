@@ -88,6 +88,7 @@ const SEED_PAYMENTS = [
   // Dec 2026 activations with payment: Ramya Sridhar, Rahul Jadhav
   { id: 'PAY-SEED-0040', customerId: 'RES-2026-0044', receiptNo: 'CL-RCP-2627-0040', invoiceNo: 'INV-2026-2006', invoiceNos: ['INV-2026-2006'], paymentDate: '01-12-2026', date: '01-12-2026 10:00:00', mode: 'Online',  total: 899,   paid: 899,   status: 'Complete', orderNo: 'TXN120004', chequeBCh: 0, addBy: 'Admin User', comment: 'First payment' },
   { id: 'PAY-SEED-0041', customerId: 'RES-2026-0047', receiptNo: 'CL-RCP-2627-0041', invoiceNo: 'INV-2026-2007', invoiceNos: ['INV-2026-2007'], paymentDate: '01-12-2026', date: '01-12-2026 11:30:00', mode: 'Online',  total: 899,   paid: 899,   status: 'Complete', orderNo: 'TXN120005', chequeBCh: 0, addBy: 'Admin User', comment: 'First payment' },
+  { id: 'PAY-SEED-0042', customerId: 'ENT-2026-0006', receiptNo: 'CL-RCP-2627-0042', invoiceNo: 'INV-2026-2008', invoiceNos: ['INV-2026-2008'], paymentDate: '03-12-2026', date: '03-12-2026 10:00:00', mode: 'Cheque',  total: 14999, paid: 14999, status: 'Complete', orderNo: 'CHQ120006', chequeBCh: 0, addBy: 'Admin User', comment: 'First payment' },
 ]
 
 let _payments = [...SEED_PAYMENTS]

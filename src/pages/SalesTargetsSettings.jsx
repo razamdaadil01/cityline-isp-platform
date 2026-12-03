@@ -32,6 +32,7 @@ export default function SalesTargetsSettings() {
   const [settings, setSettings] = useState(getIncentiveSettings)
   const [form, setForm] = useState({ ...getIncentiveSettings() })
   const [saved, setSaved] = useState(false)
+  const [engSaved, setEngSaved] = useState(false)
 
   const [period, setPeriod] = useState(currentPeriod)
   const [targets, setTargets] = useState(() => {
@@ -69,6 +70,23 @@ export default function SalesTargetsSettings() {
     })
     setSaved(true)
     setTimeout(() => setSaved(false), 3000)
+  }
+
+  function handleSaveEngSettings() {
+    const patch = {
+      engineerTicket: Number(form.engineerTicket),
+      engineerInstallation: Number(form.engineerInstallation),
+      engineerRecovery: Number(form.engineerRecovery),
+    }
+    updateIncentiveSettings(patch)
+    logAudit({
+      user: CURRENT_USER,
+      action: 'Edit',
+      module: 'Settings',
+      details: `Updated engineer incentive amounts: Ticket ₹${patch.engineerTicket}, Installation ₹${patch.engineerInstallation}, Recovery ₹${patch.engineerRecovery}`,
+    })
+    setEngSaved(true)
+    setTimeout(() => setEngSaved(false), 3000)
   }
 
   function handleStartEdit(exec) {
@@ -119,8 +137,8 @@ export default function SalesTargetsSettings() {
   return (
     <div className="p-6 space-y-6 max-w-4xl mx-auto">
       <div>
-        <h1 className="text-xl font-bold text-gray-900">Sales Targets &amp; Incentives</h1>
-        <p className="text-sm text-gray-500 mt-0.5">Set monthly connection targets and incentive amounts per connection</p>
+        <h1 className="text-xl font-bold text-gray-900">Targets &amp; Incentives</h1>
+        <p className="text-sm text-gray-500 mt-0.5">Configure incentive amounts and monthly connection targets</p>
       </div>
 
       {/* Incentive amounts card */}
@@ -151,6 +169,47 @@ export default function SalesTargetsSettings() {
             {saved ? 'Saved' : 'Save Changes'}
           </Button>
           {saved && <span className="text-sm text-emerald-600 font-medium">Incentive amounts updated.</span>}
+        </div>
+      </div>
+
+      {/* Engineer Incentives card */}
+      <div className="bg-white rounded-xl border border-gray-200 p-5 space-y-4">
+        <h2 className="text-sm font-bold text-gray-800">Engineer Incentives (per completed job)</h2>
+        <div className="grid grid-cols-3 gap-4 max-w-lg">
+          <div>
+            <label className="block text-xs font-semibold text-gray-600 mb-1">Ticket Resolved (₹)</label>
+            <input
+              type="number" min={0}
+              value={form.engineerTicket ?? 30}
+              onChange={e => setForm(f => ({ ...f, engineerTicket: e.target.value }))}
+              className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#0A8DCD]/30"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-gray-600 mb-1">Installation Completed (₹)</label>
+            <input
+              type="number" min={0}
+              value={form.engineerInstallation ?? 150}
+              onChange={e => setForm(f => ({ ...f, engineerInstallation: e.target.value }))}
+              className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#0A8DCD]/30"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-gray-600 mb-1">Hardware Recovery (₹)</label>
+            <input
+              type="number" min={0}
+              value={form.engineerRecovery ?? 50}
+              onChange={e => setForm(f => ({ ...f, engineerRecovery: e.target.value }))}
+              className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#0A8DCD]/30"
+            />
+          </div>
+        </div>
+        <p className="text-xs text-gray-400">Not eligible if the ticket was reopened or the same customer raised a new ticket within 7 days of resolution.</p>
+        <div className="flex items-center gap-3">
+          <Button onClick={handleSaveEngSettings} icon={engSaved ? <CheckCircle2 size={15} /> : <Target size={15} />}>
+            {engSaved ? 'Saved' : 'Save Changes'}
+          </Button>
+          {engSaved && <span className="text-sm text-emerald-600 font-medium">Engineer incentive amounts updated.</span>}
         </div>
       </div>
 
