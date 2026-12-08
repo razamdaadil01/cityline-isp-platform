@@ -247,10 +247,22 @@ export const MODULE_MICRO_PERMISSIONS = {
 
 export const MICRO_PERMISSION_MODULES = Object.keys(MODULE_MICRO_PERMISSIONS)
 
+// Keys that restrict what a user can see rather than granting access — a
+// "grant all" (defaultVal=true) must never turn these on, because enabling
+// them narrows scope to the current user's own records, which is a
+// restriction, not a capability. All fully-privileged roles (Super Admin,
+// Admin) and any role that can create/edit records must keep these false.
+const RESTRICTION_MICRO_KEYS = new Set([
+  'myTasksOnly', 'myTicketsOnly', 'myLeadOnly', 'myCustomersOnly',
+])
+
 // One module's micro-permissions at a single default value.
 export function buildModuleMicroPerms(module, defaultVal = false) {
   const perms = MODULE_MICRO_PERMISSIONS[module] ?? []
-  return Object.fromEntries(perms.map((p) => [p.key, defaultVal]))
+  return Object.fromEntries(perms.map((p) => [
+    p.key,
+    defaultVal && RESTRICTION_MICRO_KEYS.has(p.key) ? false : defaultVal,
+  ]))
 }
 
 // Every MODULE_MICRO_PERMISSIONS module's permissions at a single default
