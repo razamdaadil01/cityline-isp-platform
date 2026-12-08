@@ -8,15 +8,21 @@ import {
   getAutomationRules, subscribeAutomationRules,
   addAutomationRule, updateAutomationRule, deleteAutomationRule,
 } from '../data/automationRulesStore'
-import { getAllCustomers } from '../data/customersData'
+import { getAllCustomers, getKycValidity } from '../data/customersData'
 import { dispatchNotification } from '../utils/notificationDispatch'
 import { EVENT_LABELS, eventLabel } from '../data/eventLabels'
+import { getTickets, saveTicket, nextTicketNumber, computeSlaDeadline, getCategorySubcategories } from '../data/ticketsStore'
+import { getActiveUsers } from '../data/userStore'
 
 const EVENT_KEYS = [
   'expiryReminder', 'paymentOverdue3', 'paymentOverdue7', 'cafIncompleteReminder',
   'invoiceGenerated', 'paymentReceived', 'serviceSuspended', 'serviceRestored',
   'planChanged', 'newConnectionActivated', 'ticketCreated', 'ticketAssigned', 'ticketResolved',
+  'ekycExpiring',
 ]
+
+const TICKET_CATEGORIES = ['Technical', 'Billing', 'Account', 'Network', 'Other']
+const TICKET_PRIORITIES = ['P1', 'P2', 'P3', 'P4']
 
 const CHANNELS = ['SMS', 'WhatsApp', 'Email']
 
@@ -26,6 +32,8 @@ const EMPTY_RULE = {
   name: '', eventKey: 'expiryReminder', timing: 'Days before', days: 3,
   channels: ['SMS'], templateOverride: null,
   audience: { area: '', billingType: '', plan: '' }, active: true,
+  createTicket: false, ticketCategory: 'Account', ticketSubcategory: 'KYC Renewal',
+  ticketAssignTo: '', ticketPriority: 'P2',
 }
 
 function matchesAudience(customer, audience) {
@@ -42,6 +50,17 @@ function getMatchingCustomers(rule) {
   return customers.filter(c => {
     if (!matchesAudience(c, rule.audience)) return false
     if (rule.timing === 'Immediately') return false
+
+    if (rule.eventKey === 'ekycExpiring') {
+      const kyc = getKycValidity(c)
+      if (kyc.state === 'not_verified') return false
+      if (kyc.state === 'expiring') return true
+      if (kyc.state === 'expired') return true
+      if (rule.timing === 'Days before' && kyc.daysLeft !== null) {
+        return kyc.daysLeft >= 0 && kyc.daysLeft <= rule.days
+      }
+      return false
+    }
 
     if (rule.timing === 'Days before') {
       // Check expiry = today + days
@@ -104,9 +123,14 @@ export default function AutomationRules() {
     rules.filter(r => r.active && r.timing !== 'Immediately').forEach(rule => {
       const customers = getMatchingCustomers(rule)
       customers.forEach(customer => {
-        rule.channels.forEach(channel => {
-          preview.push({ rule: rule.name, customer: customer.name, customerId: customer.id, channel })
-        })
+        const willCreateTicket = rule.eventKey === 'ekycExpiring' && rule.createTicket
+        if (rule.channels.length > 0) {
+          rule.channels.forEach(channel => {
+            preview.push({ rule: rule.name, customer: customer.name, customerId: customer.id, channel, ticket: willCreateTicket })
+          })
+        } else if (willCreateTicket) {
+          preview.push({ rule: rule.name, customer: customer.name, customerId: customer.id, channel: null, ticket: true })
+        }
       })
     })
     setRunPreview(preview)
@@ -114,19 +138,55 @@ export default function AutomationRules() {
   }
 
   function handleConfirmSend() {
-    let sent = 0, skipped = 0
+    let sent = 0, ticketsCreated = 0
     const affectedCustomers = new Map()
+    const existingTickets = getTickets()
+    const now = new Date().toISOString()
 
     rules.filter(r => r.active && r.timing !== 'Immediately').forEach(rule => {
       const customers = getMatchingCustomers(rule)
       customers.forEach(customer => {
-        dispatchNotification(rule.eventKey, customer, {}, 'Automation')
-        sent += rule.channels.length
+        if (rule.channels.length > 0) {
+          dispatchNotification(rule.eventKey, customer, {}, 'Automation')
+          sent += rule.channels.length
+        }
         affectedCustomers.set(customer.id, customer)
+
+        if (rule.eventKey === 'ekycExpiring' && rule.createTicket) {
+          const alreadyOpen = existingTickets.some(t =>
+            t.customerId === customer.id &&
+            t.source === 'automation' &&
+            t.autoReason === 'eKYC Expiry' &&
+            !['Resolved', 'Closed'].includes(t.status)
+          )
+          if (!alreadyOpen) {
+            const id = nextTicketNumber()
+            const slaDeadline = computeSlaDeadline(now, rule.ticketPriority ?? 'P2', null)
+            saveTicket({
+              id,
+              customerId: customer.id,
+              customerName: customer.name,
+              title: `eKYC Renewal – ${customer.name}`,
+              category: rule.ticketCategory ?? 'Account',
+              subcategory: rule.ticketSubcategory ?? 'KYC Renewal',
+              priority: rule.ticketPriority ?? 'P2',
+              status: 'Open',
+              assignedTo: rule.ticketAssignTo || null,
+              createdAt: now,
+              updatedAt: now,
+              slaDeadline,
+              source: 'automation',
+              autoReason: 'eKYC Expiry',
+              description: `Auto-created by automation rule "${rule.name}". Customer KYC requires renewal.`,
+              activity: [{ type: 'created', note: `Auto-created by rule: ${rule.name}`, at: now }],
+            })
+            ticketsCreated++
+          }
+        }
       })
     })
 
-    setRunResult({ sent, customers: affectedCustomers.size })
+    setRunResult({ sent, customers: affectedCustomers.size, ticketsCreated })
     setRunPreview(null)
   }
 
@@ -219,7 +279,7 @@ export default function AutomationRules() {
               </FormField>
             )}
           </div>
-          <FormField label="Channels">
+          <FormField label="Channels" hint={form.eventKey === 'ekycExpiring' ? 'Optional for eKYC – channels will notify in addition to any ticket created.' : undefined}>
             <div className="flex gap-3 mt-1">
               {CHANNELS.map(ch => (
                 <label key={ch} className="flex items-center gap-1.5 text-sm cursor-pointer">
@@ -234,6 +294,53 @@ export default function AutomationRules() {
               ))}
             </div>
           </FormField>
+
+          {form.eventKey === 'ekycExpiring' && (
+            <div className="pt-2 border-t border-gray-100 space-y-3">
+              <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide">Ticket Settings</p>
+              <div className="flex items-center justify-between p-3 rounded-lg border border-surface-border">
+                <div>
+                  <p className="text-sm font-medium text-gray-800">Create ticket automatically</p>
+                  <p className="text-xs text-gray-500 mt-0.5">A support ticket will be created for each matching customer</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setForm(f => ({ ...f, createTicket: !f.createTicket }))}
+                  className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${form.createTicket ? 'bg-brand-blue' : 'bg-gray-200'}`}
+                >
+                  <span className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${form.createTicket ? 'translate-x-4' : 'translate-x-0'}`} />
+                </button>
+              </div>
+              {form.createTicket && (
+                <div className="grid grid-cols-2 gap-3">
+                  <FormField label="Category">
+                    <Select value={form.ticketCategory} onChange={e => setForm(f => ({ ...f, ticketCategory: e.target.value, ticketSubcategory: '' }))}>
+                      {TICKET_CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}
+                    </Select>
+                  </FormField>
+                  <FormField label="Subcategory">
+                    <Select value={form.ticketSubcategory} onChange={e => setForm(f => ({ ...f, ticketSubcategory: e.target.value }))}>
+                      <option value="">— Select —</option>
+                      {(getCategorySubcategories()[form.ticketCategory] ?? []).map(s => (
+                        <option key={s.name} value={s.name}>{s.name}</option>
+                      ))}
+                    </Select>
+                  </FormField>
+                  <FormField label="Assign To">
+                    <Select value={form.ticketAssignTo} onChange={e => setForm(f => ({ ...f, ticketAssignTo: e.target.value }))}>
+                      <option value="">Unassigned</option>
+                      {getActiveUsers().map(u => <option key={u.id} value={u.name}>{u.name}</option>)}
+                    </Select>
+                  </FormField>
+                  <FormField label="Priority">
+                    <Select value={form.ticketPriority} onChange={e => setForm(f => ({ ...f, ticketPriority: e.target.value }))}>
+                      {TICKET_PRIORITIES.map(p => <option key={p} value={p}>{p}</option>)}
+                    </Select>
+                  </FormField>
+                </div>
+              )}
+            </div>
+          )}
           <div className="pt-2 border-t border-gray-100">
             <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">Audience Filter (optional)</p>
             <div className="grid grid-cols-3 gap-3">
@@ -255,7 +362,7 @@ export default function AutomationRules() {
           </div>
           <div className="flex justify-end gap-2 pt-2">
             <Button variant="secondary" onClick={() => setModalOpen(false)}>Cancel</Button>
-            <Button onClick={handleSave} disabled={!form.name.trim() || form.channels.length === 0}>{editRule ? 'Save Changes' : 'Add Rule'}</Button>
+            <Button onClick={handleSave} disabled={!form.name.trim() || (form.channels.length === 0 && !(form.eventKey === 'ekycExpiring' && form.createTicket))}>{editRule ? 'Save Changes' : 'Add Rule'}</Button>
           </div>
         </div>
       </Modal>
@@ -278,7 +385,7 @@ export default function AutomationRules() {
             <p className="text-sm text-gray-500 text-center py-4">No customers match any delayed rule for today.</p>
           ) : (
             <>
-              <p className="text-sm text-gray-600">{runPreview?.length} message(s) will be sent:</p>
+              <p className="text-sm text-gray-600">{runPreview?.length} action(s) will be performed:</p>
               <div className="border border-gray-200 rounded-lg overflow-hidden max-h-72 overflow-y-auto">
                 <table className="w-full text-sm">
                   <thead className="bg-gray-50 border-b border-gray-100">
@@ -286,6 +393,7 @@ export default function AutomationRules() {
                       <th className="px-3 py-2 text-left text-xs font-semibold text-gray-500">Rule</th>
                       <th className="px-3 py-2 text-left text-xs font-semibold text-gray-500">Customer</th>
                       <th className="px-3 py-2 text-left text-xs font-semibold text-gray-500">Channel</th>
+                      <th className="px-3 py-2 text-left text-xs font-semibold text-gray-500">Ticket</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -293,7 +401,8 @@ export default function AutomationRules() {
                       <tr key={i} className="border-b border-gray-100">
                         <td className="px-3 py-2 text-gray-700 text-xs">{row.rule}</td>
                         <td className="px-3 py-2 text-gray-700">{row.customer} <span className="text-gray-400 text-xs font-mono">({row.customerId})</span></td>
-                        <td className="px-3 py-2"><span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-blue-50 text-blue-700">{row.channel}</span></td>
+                        <td className="px-3 py-2">{row.channel ? <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-blue-50 text-blue-700">{row.channel}</span> : <span className="text-gray-400 text-xs">—</span>}</td>
+                        <td className="px-3 py-2">{row.ticket ? <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-amber-50 text-amber-700">Will be created</span> : <span className="text-gray-400 text-xs">—</span>}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -314,7 +423,7 @@ export default function AutomationRules() {
       {runResult && (
         <div className="fixed bottom-6 right-6 z-50 flex items-center gap-2 bg-emerald-600 text-white text-sm font-medium px-4 py-2.5 rounded-xl shadow-lg">
           <CheckCircle2 size={16} />
-          Automation run complete — {runResult.sent} messages dispatched across {runResult.customers} customer(s).
+          Automation run complete — {runResult.sent} message(s) dispatched across {runResult.customers} customer(s){runResult.ticketsCreated > 0 ? `, ${runResult.ticketsCreated} ticket(s) created` : ''}.
           <button onClick={() => setRunResult(null)} className="ml-1 opacity-70 hover:opacity-100"><X size={14} /></button>
         </div>
       )}

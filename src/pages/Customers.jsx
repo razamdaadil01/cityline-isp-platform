@@ -10,7 +10,7 @@ import Badge from '../components/ui/Badge'
 import Modal from '../components/ui/Modal'
 import { FormField, Textarea, Select } from '../components/ui/FormInputs'
 import ColumnManager, { useColumnPrefs } from '../components/table/ColumnManager'
-import { getAllCustomers, subscribeCustomers, effectiveStatus } from '../data/customersData'
+import { getAllCustomers, subscribeCustomers, effectiveStatus, getConnectionStatus, getKycValidity } from '../data/customersData'
 import { logAudit } from '../data/auditLogStore'
 import { canSend } from '../utils/dndUtils'
 import { getTemplatesForChannel } from '../data/notificationTemplatesStore'
@@ -163,6 +163,7 @@ export default function Customers() {
   const [filterCustType,  setFilterCustType]  = useState('')
   const [filterPipeline,  setFilterPipeline]  = useState('')
   const [filterOnline,    setFilterOnline]    = useState('')
+  const [filterKycStatus, setFilterKycStatus] = useState('')
   const [filterPlan,      setFilterPlan]      = useState('')
   const [filterRegFrom,   setFilterRegFrom]   = useState('')
   const [filterRegTo,     setFilterRegTo]     = useState('')
@@ -184,7 +185,7 @@ export default function Customers() {
   const EMPTY_DRAFT = {
     service: '', zone: '', area: '', network: '', locality: '', branch: '',
     sales: '', engineer: '', partner: '', custType: '', pipeline: '',
-    online: '', plan: '', regFrom: '', regTo: '', expFrom: '', expTo: '',
+    online: '', kycStatus: '', plan: '', regFrom: '', regTo: '', expFrom: '', expTo: '',
     dueFrom: '', dueTo: '', dnd: '', billingType: '', loyaltyBadge: '',
   }
   const [drawerOpen, setDrawerOpen] = useState(false)
@@ -195,7 +196,7 @@ export default function Customers() {
       service: filterService, zone: filterZone, area: filterArea, network: filterNetwork,
       locality: filterLocality, branch: filterBranch, sales: filterSales,
       engineer: filterEngineer, partner: filterPartner, custType: filterCustType,
-      pipeline: filterPipeline, online: filterOnline, plan: filterPlan,
+      pipeline: filterPipeline, online: filterOnline, kycStatus: filterKycStatus, plan: filterPlan,
       regFrom: filterRegFrom, regTo: filterRegTo, expFrom: filterExpFrom,
       expTo: filterExpTo, dueFrom: filterDueFrom, dueTo: filterDueTo, dnd: filterDnd,
       billingType: filterBillingType, loyaltyBadge: filterLoyaltyBadge,
@@ -210,6 +211,7 @@ export default function Customers() {
     setFilterSales(draft.sales);       setFilterEngineer(draft.engineer);
     setFilterPartner(draft.partner);   setFilterCustType(draft.custType);
     setFilterPipeline(draft.pipeline); setFilterOnline(draft.online);
+    setFilterKycStatus(draft.kycStatus);
     setFilterPlan(draft.plan);         setFilterRegFrom(draft.regFrom);
     setFilterRegTo(draft.regTo);       setFilterExpFrom(draft.expFrom);
     setFilterExpTo(draft.expTo);       setFilterDueFrom(draft.dueFrom);
@@ -238,14 +240,18 @@ export default function Customers() {
       if (filterExpTo    && c.expiry  >  filterExpTo)             return false
       if (filterPipeline && filterPipeline === 'Residential' && !c.id.startsWith('RES')) return false
       if (filterPipeline && filterPipeline === 'Enterprise'  && !c.id.startsWith('ENT')) return false
+      if (filterOnline === 'Online'  && !getConnectionStatus(c).online) return false
+      if (filterOnline === 'Offline' && getConnectionStatus(c).online)  return false
       if (filterDnd === 'DND On'  && !c.dnd?.enabled) return false
       if (filterDnd === 'DND Off' && c.dnd?.enabled)  return false
       if (filterBillingType && (c.billingType ?? 'Prepaid') !== filterBillingType) return false
       if (filterLoyaltyBadge && !getBadgesForCustomer(c).some(b => b.name === filterLoyaltyBadge)) return false
+      if (filterKycStatus && getKycValidity(c).state !== filterKycStatus) return false
       return true
     })
   }, [customers, search, statusTab, filterService, filterZone, filterArea, filterNetwork,
-      filterPlan, filterExpFrom, filterExpTo, filterPipeline, filterDnd, filterBillingType, filterLoyaltyBadge])
+      filterPlan, filterExpFrom, filterExpTo, filterPipeline, filterDnd, filterBillingType, filterLoyaltyBadge,
+      filterOnline, filterKycStatus])
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE))
   const paginated  = filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE)
@@ -273,6 +279,7 @@ export default function Customers() {
     setFilterService(''); setFilterZone(''); setFilterArea(''); setFilterNetwork('')
     setFilterLocality(''); setFilterBranch(''); setFilterSales(''); setFilterEngineer('')
     setFilterPartner(''); setFilterCustType(''); setFilterPipeline(''); setFilterOnline('')
+    setFilterKycStatus('');
     setFilterPlan(''); setFilterRegFrom(''); setFilterRegTo('')
     setFilterExpFrom(''); setFilterExpTo(''); setFilterDueFrom(''); setFilterDueTo('')
     setFilterDnd(''); setFilterBillingType(''); setFilterLoyaltyBadge('')
@@ -282,7 +289,7 @@ export default function Customers() {
   const activeFiltersCount = [
     filterService, filterZone, filterArea, filterNetwork,
     filterLocality, filterBranch, filterSales, filterEngineer, filterPartner,
-    filterCustType, filterPipeline, filterOnline, filterPlan,
+    filterCustType, filterPipeline, filterOnline, filterKycStatus, filterPlan,
     filterRegFrom, filterRegTo, filterExpFrom, filterExpTo, filterDueFrom, filterDueTo,
     filterDnd, filterBillingType, filterLoyaltyBadge,
   ].filter(Boolean).length
@@ -585,6 +592,19 @@ export default function Customers() {
             </div>
 
             <div>
+              <label className="block text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">KYC Status</label>
+              <div className="flex flex-wrap gap-3">
+                {[['', 'All'], ['valid', 'Valid'], ['expiring', 'Expiring'], ['expired', 'Expired'], ['not_verified', 'Not Verified']].map(([v, label]) => (
+                  <label key={v} className="flex items-center gap-1.5 cursor-pointer">
+                    <input type="radio" name="draft-kycStatus" value={v} checked={draft.kycStatus === v}
+                      onChange={() => d('kycStatus', v)} className="accent-purple-600" />
+                    <span className="text-sm text-gray-700">{label}</span>
+                  </label>
+                ))}
+              </div>
+            </div>
+
+            <div>
               <label className="block text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">Billing Type</label>
               <div className="flex gap-4">
                 {['', 'Prepaid', 'Postpaid', 'Advance'].map(v => (
@@ -740,7 +760,17 @@ export default function Customers() {
                       </td>
                     )}
                     {visibleCols.has('connection') && (
-                      <td className="px-4 py-3 text-gray-600 text-xs font-mono whitespace-nowrap">{c.network ?? '—'}</td>
+                      <td className="px-4 py-3 whitespace-nowrap">
+                        {(() => {
+                          const cs = getConnectionStatus(c)
+                          return (
+                            <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold border ${cs.online ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-gray-100 text-gray-500 border-gray-200'}`}>
+                              <span className={`w-1.5 h-1.5 rounded-full ${cs.online ? 'bg-emerald-500' : 'bg-red-400'}`} />
+                              {cs.online ? 'Online' : 'Offline'}
+                            </span>
+                          )
+                        })()}
+                      </td>
                     )}
                     {visibleCols.has('billingType') && (
                       <td className="px-4 py-3 text-gray-700 text-xs whitespace-nowrap">{c.billingType ?? 'Prepaid'}</td>

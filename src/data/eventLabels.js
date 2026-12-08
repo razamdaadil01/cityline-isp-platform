@@ -15,6 +15,7 @@ export const EVENT_LABELS = {
   slaBreach:             'SLA Breach Alert',
   engineerTaskAssigned:  'Engineer Task Assigned',
   cafIncompleteReminder: 'CAF Incomplete Reminder',
+  ekycExpiring:          'eKYC Expiring',
 }
 
 export function eventLabel(key) {

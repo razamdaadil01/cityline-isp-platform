@@ -502,6 +502,9 @@ export default function TicketList() {
                       <td className="px-4 py-3 whitespace-nowrap">
                         <span className="font-mono text-xs font-bold text-brand-blue">{t.id}</span>
                         {t.reopened && <p className="text-[10px] text-red-500 font-semibold mt-0.5">Reopened</p>}
+                        {t.source === 'automation' && (
+                          <p className="text-[10px] text-amber-600 font-semibold mt-0.5 whitespace-nowrap">Auto-created · {t.autoReason ?? 'Automation'}</p>
+                        )}
                       </td>
                     )}
                     <td className="px-4 py-3 w-72 max-w-72">

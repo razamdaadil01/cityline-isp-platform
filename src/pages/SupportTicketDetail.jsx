@@ -971,10 +971,17 @@ export default function SupportTicketDetail() {
 
       {/* Top header */}
       <div className="flex items-center justify-between gap-3 flex-wrap">
-        <h1 className="text-xl font-bold text-gray-900 min-w-0 truncate">
-          <span className="text-gray-400 font-mono">#</span> <span className="font-mono">{ticket.id}</span>
-          <span className="text-gray-400"> : </span>{ticket.subject}
-        </h1>
+        <div className="min-w-0">
+          <h1 className="text-xl font-bold text-gray-900 min-w-0 truncate">
+            <span className="text-gray-400 font-mono">#</span> <span className="font-mono">{ticket.id}</span>
+            <span className="text-gray-400"> : </span>{ticket.subject}
+          </h1>
+          {ticket.source === 'automation' && (
+            <span className="inline-flex items-center gap-1 mt-1 px-2 py-0.5 rounded text-xs font-semibold bg-amber-50 text-amber-700 border border-amber-200">
+              Auto-created · {ticket.autoReason ?? 'Automation'}
+            </span>
+          )}
+        </div>
         <div className="flex items-center gap-2 shrink-0">
           <HeaderActionsMenu
             onEdit={() => console.log('Edit ticket — coming soon')}
@@ -1249,7 +1256,14 @@ export default function SupportTicketDetail() {
           {/* Ticket Information */}
           <div className="bg-white rounded-xl border border-surface-border p-5 shadow-card">
             <p className="text-xs font-bold text-gray-800 uppercase tracking-wider mb-3">Ticket Information</p>
-            <InfoRow label="Ticket No." value={<span className="font-mono text-brand-blue">{ticket.id}</span>} />
+            <InfoRow label="Ticket No." value={
+              <div className="text-right">
+                <span className="font-mono text-brand-blue">{ticket.id}</span>
+                {ticket.source === 'automation' && (
+                  <p className="text-[10px] text-amber-600 font-semibold mt-0.5">Auto-created · {ticket.autoReason ?? 'Automation'}</p>
+                )}
+              </div>
+            } />
             <InfoRow label="Category" value={ticket.category} />
             <InfoRow label="Priority" value={<Badge variant={PRIORITY_BADGE[ticket.priority]} size="sm" dot>{PRIORITY_LABEL[ticket.priority]}</Badge>} />
             <div className="flex items-start justify-between gap-3 py-2 border-b border-gray-50">
