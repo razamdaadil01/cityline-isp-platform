@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react'
 import { Search, X, Plus } from 'lucide-react'
 import Modal from '../ui/Modal'
 import Button from '../ui/Button'
-import { saveTask, updateTask, TASK_TYPES, TASK_PRIORITIES } from '../../data/tasksStore'
+import { saveTask, updateTask, getLinkLabel, TASK_TYPES, TASK_PRIORITIES } from '../../data/tasksStore'
 import { getActiveUsers } from '../../data/userStore'
 import { getAllCustomers } from '../../data/customersData'
 import { getLeads } from '../../data/leadsStore'
@@ -24,7 +24,7 @@ function userRole(u) {
   return u.role ?? '—'
 }
 
-export default function TaskModal({ isOpen, task, onClose }) {
+export default function TaskModal({ isOpen, task, onClose, onCreated }) {
   const isEdit = !!task
   const users = getActiveUsers()
   const engineers = users.filter(u => u.role === 'engineer')
@@ -38,7 +38,7 @@ export default function TaskModal({ isOpen, task, onClose }) {
   const [dueAt, setDueAt] = useState(task?.dueAt ? new Date(task.dueAt).toISOString().slice(0, 16) : '')
   const [linkType, setLinkType] = useState(task?.link?.type ?? '')
   const [linkId, setLinkId] = useState(task?.link?.id ?? '')
-  const [linkSearch, setLinkSearch] = useState(task?.link?.label ?? '')
+  const [linkSearch, setLinkSearch] = useState(task?.link ? (getLinkLabel(task.link) ?? '') : '')
   const [location, setLocation] = useState(task?.location ?? '')
   const [description, setDescription] = useState(task?.description ?? '')
   const [attachments, setAttachments] = useState(task?.attachments ?? [])
@@ -54,7 +54,7 @@ export default function TaskModal({ isOpen, task, onClose }) {
     setDueAt(task.dueAt ? new Date(task.dueAt).toISOString().slice(0, 16) : '')
     setLinkType(task.link?.type ?? '')
     setLinkId(task.link?.id ?? '')
-    setLinkSearch(task.link?.label ?? '')
+    setLinkSearch(task.link ? (getLinkLabel(task.link) ?? '') : '')
     setLocation(task.location ?? '')
     setDescription(task.description ?? '')
     setAttachments(task.attachments ?? [])
@@ -119,7 +119,7 @@ export default function TaskModal({ isOpen, task, onClose }) {
       updateTask(task.id, payload)
     } else {
       const created = saveTask(payload)
-      // toast handled by parent if needed; store already shows notification
+      onCreated?.(created)
     }
     onClose()
   }

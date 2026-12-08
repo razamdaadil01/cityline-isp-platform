@@ -7,7 +7,7 @@ import Button from '../components/ui/Button'
 import Badge from '../components/ui/Badge'
 import Modal from '../components/ui/Modal'
 import {
-  getTasks, subscribeTasks, isOverdue,
+  getTasks, subscribeTasks, isOverdue, getLinkLabel,
   TASK_TYPES, TASK_PRIORITIES, TASK_STATUSES, CLOSED_TASK_STATUSES,
   changeTaskStatus, updateTask,
 } from '../data/tasksStore'
@@ -79,6 +79,7 @@ export default function Tasks() {
   const [createOpen, setCreateOpen] = useState(false)
   const [editTask, setEditTask] = useState(null)
   const [cancelModal, setCancelModal] = useState(null)
+  const [toast, setToast] = useState('')
   const [cancelReason, setCancelReason] = useState('')
   const [openMenuId, setOpenMenuId] = useState(null)
   const users = getActiveUsers()
@@ -131,7 +132,7 @@ export default function Tasks() {
       r = r.filter(t =>
         t.id.toLowerCase().includes(q) ||
         t.title.toLowerCase().includes(q) ||
-        (t.link?.label ?? '').toLowerCase().includes(q)
+        (getLinkLabel(t.link) ?? '').toLowerCase().includes(q)
       )
     }
     if (filterAssignee) r = r.filter(t => t.assigneeId === filterAssignee)
@@ -170,7 +171,7 @@ export default function Tasks() {
       'Status': t.status,
       'Assignee': t.assigneeName,
       'Due': t.dueAt ? new Date(t.dueAt).toLocaleString('en-IN') : '',
-      'Linked To': t.link?.label ?? '',
+      'Linked To': getLinkLabel(t.link) ?? '',
       'Location': t.location ?? '',
     })))
   }
@@ -340,7 +341,7 @@ export default function Tasks() {
                       <Link
                         to={t.link.type === 'customer' ? `/customers/${t.link.id}` : t.link.type === 'lead' ? `/sales/leads/${t.link.id}` : `/support/tickets/${t.link.id}`}
                         className="text-brand-blue hover:underline text-xs truncate max-w-[140px] block">
-                        {t.link.label}
+                        {getLinkLabel(t.link)}
                       </Link>
                     ) : <span className="text-gray-400 text-xs">—</span>}
                   </td>
@@ -401,7 +402,15 @@ export default function Tasks() {
           isOpen
           task={editTask}
           onClose={() => { setCreateOpen(false); setEditTask(null) }}
+          onCreated={t => { setToast(`Task ${t.id} assigned to ${t.assigneeName}`); setTimeout(() => setToast(''), 3000) }}
         />
+      )}
+
+      {/* Toast */}
+      {toast && (
+        <div className="fixed bottom-5 right-5 z-50 bg-gray-900 text-white text-sm px-4 py-2.5 rounded-xl shadow-lg">
+          {toast}
+        </div>
       )}
 
       {/* Cancel confirmation */}

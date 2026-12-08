@@ -2,12 +2,12 @@ import { useState, useEffect } from 'react'
 import { useParams, useNavigate, Link } from 'react-router-dom'
 import {
   ArrowLeft, AlertTriangle, MapPin, Paperclip, MessageSquare, Clock, User, Edit2, XCircle,
-  CheckCircle2, PauseCircle, Play, ChevronDown,
+  CheckCircle2, PauseCircle, Play, ChevronDown, UserCog,
 } from 'lucide-react'
 import Button from '../components/ui/Button'
 import Badge from '../components/ui/Badge'
 import Modal from '../components/ui/Modal'
-import { getTask, subscribeTasks, isOverdue, changeTaskStatus, addTaskComment } from '../data/tasksStore'
+import { getTask, subscribeTasks, isOverdue, changeTaskStatus, addTaskComment, updateTask, getLinkLabel } from '../data/tasksStore'
 import { getActiveUsers } from '../data/userStore'
 import TaskModal from '../components/tasks/TaskModal'
 
@@ -62,6 +62,10 @@ export default function TaskDetail() {
   const [cancelOpen, setCancelOpen] = useState(false)
   const [cancelReason, setCancelReason] = useState('')
   const [editOpen, setEditOpen] = useState(false)
+  const [reassignOpen, setReassignOpen] = useState(false)
+  const [reassignId, setReassignId] = useState('')
+  const [reassignNote, setReassignNote] = useState('')
+  const [toast, setToast] = useState('')
 
   useEffect(() => {
     return subscribeTasks(tasks => {
@@ -105,6 +109,15 @@ export default function TaskDetail() {
     if (!comment.trim()) return
     addTaskComment(task.id, { by: CURRENT_USER, text: comment.trim() })
     setComment('')
+  }
+  function handleReassign() {
+    if (!reassignId || reassignId === task.assigneeId) { setReassignOpen(false); return }
+    const newAssignee = users.find(u => u.id === reassignId)
+    const newName = newAssignee?.name ?? reassignId
+    updateTask(task.id, { assigneeId: reassignId, assigneeName: newName, updatedBy: CURRENT_USER })
+    setReassignOpen(false)
+    setToast(`Task ${task.id} reassigned to ${newName}`)
+    setTimeout(() => setToast(''), 3000)
   }
 
   const linkTo = task.link
@@ -150,6 +163,8 @@ export default function TaskDetail() {
             {!['Completed', 'Cancelled'].includes(task.status) && (
               <>
                 <Button variant="secondary" icon={<Edit2 size={14} />} onClick={() => setEditOpen(true)}>Edit</Button>
+                <Button variant="secondary" icon={<UserCog size={14} />}
+                  onClick={() => { setReassignId(task.assigneeId); setReassignNote(''); setReassignOpen(true) }}>Reassign</Button>
                 <Button variant="secondary" icon={<XCircle size={14} />} onClick={() => { setCancelReason(''); setCancelOpen(true) }}
                   className="text-red-600 hover:bg-red-50 border-red-200">Cancel Task</Button>
               </>
@@ -172,7 +187,7 @@ export default function TaskDetail() {
             )}
             {task.link && (
               <InfoRow label="Linked Record">
-                <Link to={linkTo} className="text-brand-blue hover:underline">{task.link.label}</Link>
+                <Link to={linkTo} className="text-brand-blue hover:underline">{getLinkLabel(task.link)}</Link>
               </InfoRow>
             )}
             {task.location && (
@@ -340,6 +355,51 @@ export default function TaskDetail() {
           </div>
         </div>
       </Modal>
+
+      {/* Reassign modal */}
+      <Modal isOpen={reassignOpen} onClose={() => setReassignOpen(false)} title="Reassign Task" size="sm"
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setReassignOpen(false)}>Cancel</Button>
+            <Button onClick={handleReassign} disabled={!reassignId || reassignId === task.assigneeId}>Reassign</Button>
+          </>
+        }>
+        <div className="space-y-3">
+          <div>
+            <label className="block text-xs font-semibold text-gray-600 mb-1">New Assignee <span className="text-red-500">*</span></label>
+            <select value={reassignId} onChange={e => setReassignId(e.target.value)}
+              className="w-full text-sm border border-surface-border rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-brand-blue/30 bg-white">
+              <option value="">Select assignee…</option>
+              <optgroup label="Engineers">
+                {users.filter(u => u.role === 'engineer').map(u => (
+                  <option key={u.id} value={u.id}>{u.name}</option>
+                ))}
+              </optgroup>
+              <optgroup label="Other staff">
+                {users.filter(u => u.role !== 'engineer').map(u => (
+                  <option key={u.id} value={u.id}>{u.name}</option>
+                ))}
+              </optgroup>
+            </select>
+            {reassignId && reassignId !== task.assigneeId && (
+              <p className="text-xs text-gray-400 mt-1">Currently assigned to <span className="font-medium">{task.assigneeName}</span></p>
+            )}
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-gray-600 mb-1">Note (optional)</label>
+            <textarea rows={2} value={reassignNote} onChange={e => setReassignNote(e.target.value)}
+              placeholder="Reason for reassignment…"
+              className="w-full text-sm border border-surface-border rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-brand-blue/30 resize-none" />
+          </div>
+        </div>
+      </Modal>
+
+      {/* Toast */}
+      {toast && (
+        <div className="fixed bottom-5 right-5 z-50 bg-gray-900 text-white text-sm px-4 py-2.5 rounded-xl shadow-lg">
+          {toast}
+        </div>
+      )}
     </div>
   )
 }
