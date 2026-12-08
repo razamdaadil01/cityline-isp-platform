@@ -136,6 +136,8 @@ import MessageTemplates from './pages/MessageTemplates'
 import BroadcastHistory from './pages/BroadcastHistory'
 import MessageLog from './pages/MessageLog'
 import AutomationRules from './pages/AutomationRules'
+import Tasks from './pages/Tasks'
+import TaskDetail from './pages/TaskDetail'
 import FormTemplates from './pages/FormTemplates'
 import SalesTargetsSettings from './pages/SalesTargetsSettings'
 import FormSubmit from './pages/FormSubmit'
@@ -211,6 +213,8 @@ export default function App() {
           <Route path="/installations" element={<Installations />} />
           <Route path="/installations/:id" element={<InstallationDetail />} />
           <Route path="/technicians" element={<TechnicianDashboard />} />
+          <Route path="/tasks" element={<Tasks />} />
+          <Route path="/tasks/:taskId" element={<TaskDetail />} />
           <Route path="/approvals" element={<Approvals />} />
           <Route path="/approvals/:approvalId" element={<ApprovalDetail />} />
           <Route path="/billing" element={<Billing />} />
