@@ -3,10 +3,12 @@ import {
   Plus, Trash2, ChevronUp, ChevronDown, GripVertical,
   Save, CheckCircle, Type, Hash, Phone, Mail, List,
   ToggleLeft, Calendar, Upload, AlignLeft, ExternalLink,
+  Link2, Code2, X,
 } from 'lucide-react'
 import Button from '../components/ui/Button'
 import { FormField, Input, Select } from '../components/ui/FormInputs'
 import { getFormModules, setFormModule, setFormModuleConfig, subscribeFormModules } from '../data/customFormStore'
+import { getLeads } from '../data/leadsStore'
 
 const FIELD_TYPES = [
   'Text', 'Number', 'Phone', 'Email', 'Dropdown',
@@ -90,6 +92,8 @@ export default function FormTemplates() {
     return Object.fromEntries(NON_SALES_KEYS.map(k => [k, all[k]?.fields ?? []]))
   })
   const [saved, setSaved] = useState(false)
+  const [copied, setCopied] = useState(false)
+  const [embedOpen, setEmbedOpen] = useState(false)
 
   useEffect(() => subscribeFormModules(m => {
     setModules(Object.fromEntries(NON_SALES_KEYS.map(k => [k, m[k]])))
@@ -132,11 +136,52 @@ export default function FormTemplates() {
           <h1 className="text-xl font-bold text-gray-900">Form Templates</h1>
           <p className="text-sm text-gray-500 mt-0.5">Configure non-sales forms for customer-facing portals</p>
         </div>
-        <Button variant="secondary" size="sm" icon={<ExternalLink size={14} />}
-          onClick={() => window.open(`/forms/${activeKey}`, '_blank')}>
-          Preview Form
-        </Button>
+        <div className="flex items-center gap-2">
+          <Button variant="secondary" size="sm" icon={<ExternalLink size={14} />}
+            onClick={() => window.open(`/forms/${activeKey}`, '_blank')}>
+            Preview Form
+          </Button>
+          {activeKey === 'installationRequest' && (
+            <>
+              <Button variant="secondary" size="sm" icon={<Link2 size={14} />}
+                onClick={() => {
+                  navigator.clipboard.writeText(`${window.location.origin}/forms/installationRequest`)
+                  setCopied(true)
+                  setTimeout(() => setCopied(false), 2000)
+                }}>
+                {copied ? 'Copied!' : 'Copy Link'}
+              </Button>
+              <Button variant="secondary" size="sm" icon={<Code2 size={14} />}
+                onClick={() => setEmbedOpen(true)}>
+                Embed
+              </Button>
+            </>
+          )}
+        </div>
       </div>
+      {embedOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40" onClick={() => setEmbedOpen(false)}>
+          <div className="bg-white rounded-2xl shadow-xl border border-gray-200 p-6 max-w-lg w-full mx-4" onClick={e => e.stopPropagation()}>
+            <div className="flex items-center justify-between mb-4">
+              <h3 className="text-base font-bold text-gray-900">Embed Form</h3>
+              <button onClick={() => setEmbedOpen(false)} className="p-1 text-gray-400 hover:text-gray-700 rounded-lg hover:bg-gray-100">
+                <X size={16} />
+              </button>
+            </div>
+            <p className="text-sm text-gray-500 mb-3">Copy this code and paste it into your website's HTML:</p>
+            <pre className="bg-gray-50 border border-gray-200 rounded-lg p-3 text-xs text-gray-800 font-mono whitespace-pre-wrap break-all select-all">{`<iframe\n  src="${window.location.origin}/forms/installationRequest"\n  width="100%"\n  height="700"\n  frameborder="0"\n  style="border:none;border-radius:12px;"\n  title="New Connection Request"\n></iframe>`}</pre>
+            <button
+              onClick={() => {
+                navigator.clipboard.writeText(`<iframe\n  src="${window.location.origin}/forms/installationRequest"\n  width="100%"\n  height="700"\n  frameborder="0"\n  style="border:none;border-radius:12px;"\n  title="New Connection Request"\n></iframe>`)
+                setEmbedOpen(false)
+              }}
+              className="mt-4 w-full px-4 py-2 bg-brand-blue text-white rounded-lg text-sm font-medium hover:bg-opacity-90 transition-colors"
+            >
+              Copy Embed Code
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Module tabs */}
       <div className="flex gap-2">
@@ -146,7 +191,18 @@ export default function FormTemplates() {
             onClick={() => setActiveKey(key)}
             className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors ${activeKey === key ? 'bg-brand-blue text-white' : 'bg-white border border-gray-200 text-gray-700 hover:bg-gray-50'}`}
           >
-            {modules[key]?.name ?? key}
+            <span className="flex items-center gap-1.5">
+              {modules[key]?.name ?? key}
+              {key === 'installationRequest' && (() => {
+                const thisMonth = new Date().toISOString().slice(0, 7)
+                const count = getLeads().filter(l => l.source === 'Website' && (l.createdAt ?? '').startsWith(thisMonth)).length
+                return count > 0 ? (
+                  <span className="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 bg-sky-100 text-sky-700 text-[10px] font-bold rounded-full">
+                    {count}
+                  </span>
+                ) : null
+              })()}
+            </span>
           </button>
         ))}
       </div>

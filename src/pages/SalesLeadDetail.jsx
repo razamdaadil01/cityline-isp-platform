@@ -3398,6 +3398,20 @@ export default function SalesLeadDetail() {
                 {status !== 'Open' && (
                   <Badge variant={status === 'Won' ? 'green' : 'red'} size="sm">{status}</Badge>
                 )}
+                {lead.source === 'Website' && (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-sky-50 text-sky-600 border border-sky-200">
+                    🌐 Website Enquiry
+                  </span>
+                )}
+                {lead.source === 'Website' && (
+                  <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold border ${
+                    lead.serviceAvailable === true
+                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                      : 'bg-amber-50 text-amber-700 border-amber-200'
+                  }`}>
+                    {lead.serviceAvailable === true ? '✓ Service Available' : '⚠ Feasibility Needed'}
+                  </span>
+                )}
               </div>
               <p className="text-sm text-gray-500 mb-2">
                 <span className="font-mono font-semibold text-brand-blue">{lead.id}</span>
