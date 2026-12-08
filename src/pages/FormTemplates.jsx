@@ -8,7 +8,7 @@ import {
 import Button from '../components/ui/Button'
 import { FormField, Input, Select } from '../components/ui/FormInputs'
 import { getFormModules, setFormModule, setFormModuleConfig, subscribeFormModules } from '../data/customFormStore'
-import { getLeads } from '../data/leadsStore'
+import { getLeads, subscribeLeads } from '../data/leadsStore'
 
 const FIELD_TYPES = [
   'Text', 'Number', 'Phone', 'Email', 'Dropdown',
@@ -94,6 +94,15 @@ export default function FormTemplates() {
   const [saved, setSaved] = useState(false)
   const [copied, setCopied] = useState(false)
   const [embedOpen, setEmbedOpen] = useState(false)
+  const [websiteLeadsThisMonth, setWebsiteLeadsThisMonth] = useState(() => {
+    const m = new Date().toISOString().slice(0, 7)
+    return getLeads().filter(l => l.source === 'Website' && (l.createdAt ?? '').startsWith(m)).length
+  })
+
+  useEffect(() => subscribeLeads(all => {
+    const m = new Date().toISOString().slice(0, 7)
+    setWebsiteLeadsThisMonth(all.filter(l => l.source === 'Website' && (l.createdAt ?? '').startsWith(m)).length)
+  }), [])
 
   useEffect(() => subscribeFormModules(m => {
     setModules(Object.fromEntries(NON_SALES_KEYS.map(k => [k, m[k]])))
@@ -137,6 +146,11 @@ export default function FormTemplates() {
           <p className="text-sm text-gray-500 mt-0.5">Configure non-sales forms for customer-facing portals</p>
         </div>
         <div className="flex items-center gap-2">
+          {activeKey === 'installationRequest' && websiteLeadsThisMonth > 0 && (
+            <span className="text-xs text-sky-700 font-medium bg-sky-50 border border-sky-200 px-2.5 py-1 rounded-lg">
+              Website leads this month: {websiteLeadsThisMonth}
+            </span>
+          )}
           <Button variant="secondary" size="sm" icon={<ExternalLink size={14} />}
             onClick={() => window.open(`/forms/${activeKey}`, '_blank')}>
             Preview Form
@@ -193,15 +207,11 @@ export default function FormTemplates() {
           >
             <span className="flex items-center gap-1.5">
               {modules[key]?.name ?? key}
-              {key === 'installationRequest' && (() => {
-                const thisMonth = new Date().toISOString().slice(0, 7)
-                const count = getLeads().filter(l => l.source === 'Website' && (l.createdAt ?? '').startsWith(thisMonth)).length
-                return count > 0 ? (
-                  <span className="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 bg-sky-100 text-sky-700 text-[10px] font-bold rounded-full">
-                    {count}
-                  </span>
-                ) : null
-              })()}
+              {key === 'installationRequest' && websiteLeadsThisMonth > 0 && (
+                <span className="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 bg-sky-100 text-sky-700 text-[10px] font-bold rounded-full">
+                  {websiteLeadsThisMonth}
+                </span>
+              )}
             </span>
           </button>
         ))}

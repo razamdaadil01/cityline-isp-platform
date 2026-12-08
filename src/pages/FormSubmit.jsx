@@ -81,9 +81,10 @@ function InstallationRequestForm({ mod }) {
     // Existing customer detection
     const existingCustomer = getAllCustomers().find(c => c.phone === cleanPhone || c.mobile === cleanPhone)
 
-    // Auto-assign sales exec via branchCode from locality info
-    const execList = localityInfo ? getSalesExecutivesByBranch(localityInfo.branchCode) : []
-    const assignedExec = execList[0] ?? null
+    // Auto-assign sales exec via branchCode — round-robin across website leads so far
+    const execList = localityInfo?.branchCode ? getSalesExecutivesByBranch(localityInfo.branchCode) : []
+    const websiteLeadCount = getLeads().filter(l => l.source === 'Website').length
+    const assignedExec = execList.length > 0 ? execList[websiteLeadCount % execList.length] : null
 
     const pipeline = connType === 'Business' ? 'Enterprise' : 'B2C'
     const stage = connType === 'Business' ? 'New Inquiry Filed' : 'New Inquiry'
@@ -107,7 +108,7 @@ function InstallationRequestForm({ mod }) {
       stage,
       pipeline,
       pipelineId: pipeline,
-      serviceAvailable: localityInfo ? true : null,
+      serviceAvailable: (localityInfo && localityInfo.branchCode) ? true : null,
       consentAt: now,
       createdAt: now.split('T')[0],
       notes: notes.trim(),
@@ -128,7 +129,7 @@ function InstallationRequestForm({ mod }) {
     }
     saveLead(lead)
     logAudit({ module: 'Sales', action: 'Create', details: `Lead ${leadId} created via website form — ${name.trim()} (${cleanPhone}) ${pipeline}${existingCustomer ? ' [existing customer]' : ''}` })
-    setResult({ type: 'success', leadId, pipeline })
+    setResult({ type: 'success', leadId, pipeline, name: name.trim(), serviceAvailable: lead.serviceAvailable })
     setSubmitted(true)
   }
 
@@ -148,9 +149,12 @@ function InstallationRequestForm({ mod }) {
             </p>
           ) : (
             <p className="text-sm text-gray-600">
-              Thank you! Your connection enquiry has been received. Our sales team will reach out to you soon.
-              <br />
-              <span className="font-mono text-brand-blue font-semibold mt-2 inline-block">Lead ID: {result.leadId}</span>
+              Thank you, {result.name}! Your request ID is{' '}
+              <span className="font-mono text-brand-blue font-semibold">{result.leadId}</span>.
+              {' '}Our team will call you within 24 hours.
+              {result.serviceAvailable !== true && (
+                <><br /><span className="mt-1.5 inline-block text-amber-600">We'll confirm feasibility for your address.</span></>
+              )}
             </p>
           )}
           <button
@@ -300,10 +304,10 @@ function InstallationRequestForm({ mod }) {
               </select>
               {errors.selLocality && <p className="text-xs text-red-500 mt-1">{errors.selLocality}</p>}
               {selLocality && (
-                <p className={`text-xs mt-1.5 font-medium ${localityInfo ? 'text-emerald-600' : 'text-amber-600'}`}>
-                  {localityInfo
-                    ? '✓ Service is available in your area'
-                    : '⚠ Service availability in your area needs to be confirmed by our team'}
+                <p className={`text-xs mt-1.5 font-medium ${(localityInfo && localityInfo.branchCode) ? 'text-emerald-600' : 'text-amber-600'}`}>
+                  {(localityInfo && localityInfo.branchCode)
+                    ? `✓ Service available in ${selLocality} (${localityInfo.siteType || 'FTTH'})`
+                    : "⚠ We'll check feasibility for your address and call you back"}
                 </p>
               )}
             </div>

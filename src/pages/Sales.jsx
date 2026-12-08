@@ -624,10 +624,14 @@ function LeadCard({ lead, onDragStart, onDragEnd, isDragging, onEdit, onEkyc, on
       }`}
     >
       <div className="flex items-start justify-between gap-2 mb-2">
-        <div className="min-w-0">
+        <button
+          type="button"
+          onClick={() => onView(lead)}
+          className="min-w-0 text-left hover:underline"
+        >
           <p className="font-semibold text-sm text-gray-900 truncate">{lead.companyName || lead.name}</p>
           <p className="text-xs text-gray-500 mt-0.5">{lead.companyName ? lead.name : lead.area}</p>
-        </div>
+        </button>
         <div className={`w-7 h-7 rounded-full flex items-center justify-center text-white text-[10px] font-bold shrink-0 ${lead.assignedColor}`}>
           {lead.assignedInitials}
         </div>
