@@ -1567,6 +1567,7 @@ export default function Sales() {
   const tableDateTo       = searchParams.get('dateTo') ?? ''
   const tableFollowFrom   = searchParams.get('followFrom') ?? ''
   const tableFollowTo     = searchParams.get('followTo') ?? ''
+  const tableSourceFilter = searchParams.get('source') ?? ''
 
   function setTableStageFilter(value) {
     setSearchParams(prev => {
@@ -1624,6 +1625,14 @@ export default function Sales() {
       return next
     })
   }
+  function setTableSourceFilter(value) {
+    setSearchParams(prev => {
+      const next = new URLSearchParams(prev)
+      if (value) next.set('source', value)
+      else next.delete('source')
+      return next
+    })
+  }
 
   // Combined clears — each touches 2+ URL params at once, so they go
   // through a single setSearchParams call rather than sequential
@@ -1636,6 +1645,7 @@ export default function Sales() {
       const next = new URLSearchParams(prev)
       next.delete('filterStage'); next.delete('assigned'); next.delete('status')
       next.delete('dateFrom'); next.delete('dateTo'); next.delete('followFrom'); next.delete('followTo')
+      next.delete('source')
       next.delete('search')
       return next
     })
@@ -1844,6 +1854,7 @@ export default function Sales() {
       const next = new URLSearchParams(prev)
       next.delete('filterStage'); next.delete('assigned'); next.delete('status')
       next.delete('dateFrom'); next.delete('dateTo'); next.delete('followFrom'); next.delete('followTo')
+      next.delete('source')
       return next
     })
     setTablePage(1)
@@ -1851,7 +1862,8 @@ export default function Sales() {
 
   const hasActiveFilters = !!(
     tableStageFilter || tableUserFilter || tableStatusFilter ||
-    tableDateFrom || tableDateTo || tableFollowFrom || tableFollowTo
+    tableDateFrom || tableDateTo || tableFollowFrom || tableFollowTo ||
+    tableSourceFilter
   )
   const filterCount = [
     tableStageFilter,
@@ -1859,6 +1871,7 @@ export default function Sales() {
     tableStatusFilter,
     tableDateFrom || tableDateTo,
     tableFollowFrom || tableFollowTo,
+    tableSourceFilter,
   ].filter(Boolean).length
 
   function buildExportRows(rows) {
@@ -1927,6 +1940,7 @@ export default function Sales() {
       .filter(l => !tableDateTo       || (l.createdAt ?? '') <= tableDateTo)
       .filter(l => !tableFollowFrom   || (l.followUp  ?? '') >= tableFollowFrom)
       .filter(l => !tableFollowTo     || (l.followUp  ?? '') <= tableFollowTo)
+      .filter(l => !tableSourceFilter || (l.source ?? '') === tableSourceFilter)
       .sort((a, b) => {
         const av = a[tableSort.by] ?? ''
         const bv = b[tableSort.by] ?? ''
@@ -2203,6 +2217,12 @@ export default function Sales() {
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-purple-100 text-purple-700 rounded-full text-xs font-medium">
                   Follow-up: {tableFollowFrom || '…'} → {tableFollowTo || '…'}
                   <button onClick={() => { clearFollowRange(); setTablePage(1) }} className="ml-0.5 hover:text-purple-900"><X size={10} /></button>
+                </span>
+              )}
+              {tableSourceFilter && (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-purple-100 text-purple-700 rounded-full text-xs font-medium">
+                  Source: {tableSourceFilter}
+                  <button onClick={() => { setTableSourceFilter(''); setTablePage(1) }} className="ml-0.5 hover:text-purple-900"><X size={10} /></button>
                 </span>
               )}
               <button onClick={() => { clearAllFiltersAndSearch(); setTablePage(1) }}
@@ -2650,6 +2670,26 @@ export default function Sales() {
                   <option>Open</option>
                   <option>Won</option>
                   <option>Lost</option>
+                </select>
+                <ChevronDown size={13} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
+              </div>
+            </div>
+
+            {/* Source */}
+            <div>
+              <label className="block text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">Source</label>
+              <div className="relative">
+                <select
+                  value={tableSourceFilter}
+                  onChange={e => { setTableSourceFilter(e.target.value); setTablePage(1) }}
+                  className="w-full appearance-none text-sm border border-surface-border rounded-lg pl-3 pr-8 py-2.5 bg-white focus:outline-none focus:ring-2 focus:ring-purple-400/40 focus:border-purple-400 text-gray-700 cursor-pointer"
+                >
+                  <option value="">All Sources</option>
+                  <option>Website</option>
+                  <option>Referral</option>
+                  <option>Walk-in</option>
+                  <option>Cold Call</option>
+                  <option>Social Media</option>
                 </select>
                 <ChevronDown size={13} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
               </div>
