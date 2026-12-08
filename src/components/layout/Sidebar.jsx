@@ -55,6 +55,7 @@ import {
   ListChecks,
 } from 'lucide-react'
 import { getTasks, subscribeTasks, isOverdue } from '../../data/tasksStore'
+import { useMicroPermission } from '../../data/rolesStore'
 
 const NAV_ITEMS = [
   { label: 'Dashboard',        icon: LayoutDashboard, to: '/',              exact: true },
@@ -166,6 +167,7 @@ export default function Sidebar({ collapsed }) {
   const location = useLocation()
   const user = useSession()
   const [overdueCount, setOverdueCount] = useState(() => getTasks().filter(isOverdue).length)
+  const canViewTasks = useMicroPermission('Tasks', 'viewTasks')
 
   useEffect(() => {
     return subscribeTasks(tasks => setOverdueCount(tasks.filter(isOverdue).length))
@@ -173,6 +175,11 @@ export default function Sidebar({ collapsed }) {
 
   // Per-item badge counts keyed by route
   const itemBadges = { '/tasks': overdueCount > 0 ? overdueCount : null }
+
+  const visibleNavItems = NAV_ITEMS.filter(item => {
+    if (item.label === 'Tasks') return canViewTasks
+    return true
+  })
 
   return (
     <aside
@@ -196,7 +203,7 @@ export default function Sidebar({ collapsed }) {
 
       {/* Navigation */}
       <nav className="flex-1 overflow-y-auto py-4 px-2 space-y-0.5">
-        {NAV_ITEMS.map(({ label, icon: Icon, to, exact, children }) => {
+        {visibleNavItems.map(({ label, icon: Icon, to, exact, children }) => {
           const isActive = exact
             ? location.pathname === to
             : location.pathname.startsWith(to)

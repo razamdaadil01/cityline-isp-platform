@@ -14,6 +14,8 @@ import {
 import { getActiveUsers } from '../data/userStore'
 import { exportCsv } from '../utils/csvExport'
 import TaskModal from '../components/tasks/TaskModal'
+import { useMicroPermission } from '../data/rolesStore'
+import { useSession } from '../data/sessionStore'
 
 const STATUS_BADGE = {
   'New': 'blue',
@@ -67,6 +69,12 @@ export default function Tasks() {
   const [searchParams, setSearchParams] = useSearchParams()
   const tab = searchParams.get('tab') || 'today'
 
+  const canCreate = useMicroPermission('Tasks', 'createTask')
+  const canEdit = useMicroPermission('Tasks', 'editTask')
+  const canCancel = useMicroPermission('Tasks', 'cancelTask')
+  const myTasksOnly = useMicroPermission('Tasks', 'myTasksOnly')
+  const session = useSession()
+
   const [tasks, setTasks] = useState(getTasks)
   const [search, setSearch] = useState('')
   const [filterOpen, setFilterOpen] = useState(false)
@@ -86,6 +94,10 @@ export default function Tasks() {
 
   useEffect(() => subscribeTasks(setTasks), [])
   useEffect(() => {
+    const assigneeParam = searchParams.get('assignee')
+    if (assigneeParam) setFilterAssignee(assigneeParam)
+  }, [])
+  useEffect(() => {
     const close = () => setOpenMenuId(null)
     document.addEventListener('click', close)
     return () => document.removeEventListener('click', close)
@@ -93,36 +105,44 @@ export default function Tasks() {
 
   function setTab(t) { setSearchParams({ tab: t }, { replace: true }) }
 
+  // When myTasksOnly is set, scope everything to the current user's tasks
+  const scopedTasks = useMemo(() => {
+    if (!myTasksOnly || !session?.id) return tasks
+    return tasks.filter(t => t.assigneeId === session.id)
+  }, [tasks, myTasksOnly, session])
+
   // ── KPI counts ────────────────────────────────────────────────────────────
   const kpi = useMemo(() => {
     const now = new Date()
     const sow = startOfWeek()
     return {
-      open: tasks.filter(t => !CLOSED_TASK_STATUSES.includes(t.status)).length,
-      dueToday: tasks.filter(t => isToday(t.dueAt) && !CLOSED_TASK_STATUSES.includes(t.status)).length,
-      overdue: tasks.filter(t => isOverdue(t)).length,
-      completedThisWeek: tasks.filter(t => t.status === 'Completed' && t.completion?.completedAt && new Date(t.completion.completedAt) >= sow).length,
+      open: scopedTasks.filter(t => !CLOSED_TASK_STATUSES.includes(t.status)).length,
+      dueToday: scopedTasks.filter(t => isToday(t.dueAt) && !CLOSED_TASK_STATUSES.includes(t.status)).length,
+      overdue: scopedTasks.filter(t => isOverdue(t)).length,
+      completedThisWeek: scopedTasks.filter(t => t.status === 'Completed' && t.completion?.completedAt && new Date(t.completion.completedAt) >= sow).length,
     }
-  }, [tasks])
+  }, [scopedTasks])
 
   // ── Tab filtering ─────────────────────────────────────────────────────────
   const tabFiltered = useMemo(() => {
     const now = new Date()
     switch (tab) {
       case 'today':
-        return tasks.filter(t => isToday(t.dueAt) && !CLOSED_TASK_STATUSES.includes(t.status))
+        return scopedTasks.filter(t => isToday(t.dueAt) && !CLOSED_TASK_STATUSES.includes(t.status))
       case 'upcoming':
-        return tasks.filter(t => t.dueAt && new Date(t.dueAt) > now && !isToday(t.dueAt) && !CLOSED_TASK_STATUSES.includes(t.status))
+        return scopedTasks.filter(t => t.dueAt && new Date(t.dueAt) > now && !isToday(t.dueAt) && !CLOSED_TASK_STATUSES.includes(t.status))
       case 'overdue':
-        return tasks.filter(isOverdue)
+        return scopedTasks.filter(isOverdue)
       case 'onhold':
-        return tasks.filter(t => t.status === 'On Hold')
+        return scopedTasks.filter(t => t.status === 'On Hold')
       case 'completed':
-        return tasks.filter(t => t.status === 'Completed')
+        return scopedTasks.filter(t => t.status === 'Completed')
+      case 'open':
+        return scopedTasks.filter(t => !CLOSED_TASK_STATUSES.includes(t.status))
       default:
-        return [...tasks]
+        return [...scopedTasks]
     }
-  }, [tasks, tab])
+  }, [scopedTasks, tab])
 
   // ── Search + drawer filters ───────────────────────────────────────────────
   const filtered = useMemo(() => {
@@ -154,13 +174,13 @@ export default function Tasks() {
   // ── Tab counts ────────────────────────────────────────────────────────────
   const now = new Date()
   const tabCounts = useMemo(() => ({
-    today: tasks.filter(t => isToday(t.dueAt) && !CLOSED_TASK_STATUSES.includes(t.status)).length,
-    upcoming: tasks.filter(t => t.dueAt && new Date(t.dueAt) > now && !isToday(t.dueAt) && !CLOSED_TASK_STATUSES.includes(t.status)).length,
-    overdue: tasks.filter(isOverdue).length,
-    onhold: tasks.filter(t => t.status === 'On Hold').length,
-    completed: tasks.filter(t => t.status === 'Completed').length,
-    all: tasks.length,
-  }), [tasks])
+    today: scopedTasks.filter(t => isToday(t.dueAt) && !CLOSED_TASK_STATUSES.includes(t.status)).length,
+    upcoming: scopedTasks.filter(t => t.dueAt && new Date(t.dueAt) > now && !isToday(t.dueAt) && !CLOSED_TASK_STATUSES.includes(t.status)).length,
+    overdue: scopedTasks.filter(isOverdue).length,
+    onhold: scopedTasks.filter(t => t.status === 'On Hold').length,
+    completed: scopedTasks.filter(t => t.status === 'Completed').length,
+    all: scopedTasks.length,
+  }), [scopedTasks])
 
   function handleExport() {
     exportCsv('tasks.csv', filtered.map(t => ({
@@ -199,7 +219,7 @@ export default function Tasks() {
           <h1 className="text-xl font-bold text-gray-900">Tasks</h1>
           <p className="text-sm text-gray-500 mt-0.5">Ad-hoc field and sales work assigned to engineers and staff</p>
         </div>
-        <Button icon={<Plus size={15} />} onClick={() => setCreateOpen(true)}>Create Task</Button>
+        {canCreate && <Button icon={<Plus size={15} />} onClick={() => setCreateOpen(true)}>Create Task</Button>}
       </div>
 
       {/* KPI cards */}
@@ -379,9 +399,11 @@ export default function Tasks() {
                           className="absolute right-0 mt-1 w-44 bg-white border border-gray-200 rounded-xl shadow-lg z-20 py-1 text-sm text-gray-700">
                           <button className="w-full text-left px-4 py-2 hover:bg-gray-50"
                             onClick={() => { navigate(`/tasks/${t.id}`); setOpenMenuId(null) }}>View</button>
-                          <button className="w-full text-left px-4 py-2 hover:bg-gray-50"
-                            onClick={() => { setEditTask(t); setOpenMenuId(null) }}>Edit</button>
-                          {!CLOSED_TASK_STATUSES.includes(t.status) && (
+                          {canEdit && (
+                            <button className="w-full text-left px-4 py-2 hover:bg-gray-50"
+                              onClick={() => { setEditTask(t); setOpenMenuId(null) }}>Edit</button>
+                          )}
+                          {canCancel && !CLOSED_TASK_STATUSES.includes(t.status) && (
                             <button className="w-full text-left px-4 py-2 hover:bg-gray-50 text-red-600"
                               onClick={() => { setCancelModal(t); setCancelReason(''); setOpenMenuId(null) }}>Cancel Task</button>
                           )}

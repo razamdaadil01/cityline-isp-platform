@@ -7,7 +7,7 @@ import {
   CheckCircle, Send, Loader2,
   Wrench, Wifi, Package, CreditCard, Copy, AlertTriangle, Zap, Smartphone,
   Fingerprint, Search, FileText, PhoneCall, X, Trash2, Download, MoreVertical, RotateCcw, Banknote,
-  UploadCloud, FileSignature, Shield, Award,
+  UploadCloud, FileSignature, Shield, Award, ListChecks,
   // Eye, // PROFORMA INVOICE — disabled; only used by the commented-out PI "View" buttons below.
 } from 'lucide-react'
 import { getLeads, saveLead, subscribeLeads, canMoveLeadToStage } from '../data/leadsStore'
@@ -33,6 +33,7 @@ import Modal from '../components/ui/Modal'
 import CallModal from '../components/ui/CallModal'
 import { FormField, Input, Select, Textarea } from '../components/ui/FormInputs'
 import MoveStageModal, { STAFF, findStageId } from '../components/leads/MoveStageModal'
+import LinkedTasksPanel from '../components/tasks/LinkedTasksPanel'
 
 const PIPELINES = {
   B2C:        { label: 'Residential', labelFull: 'Residential',         color: '#0A8DCD', stages: ['New Inquiry','Follow-up','Feasibility','Installation Visit','Won','Lost'] },
@@ -1965,6 +1966,7 @@ const TAB_PATH_TO_KEY = {
   'activity-log':  'activity',
   'package':       'package',
   'document':      'document',
+  'tasks':         'tasks',
 }
 
 // ── Document tab — E-Sign status badge ────────────────────────────────────────
@@ -3343,6 +3345,7 @@ export default function SalesLeadDetail() {
     { key: 'activity',     path: 'activity-log',  label: 'Activity Log',  icon: Activity },
     { key: 'package',      path: 'package',       label: 'Package',       icon: Package },
     { key: 'document',     path: 'document',      label: 'Document',      icon: FileSignature },
+    { key: 'tasks',        path: 'tasks',         label: 'Tasks',         icon: ListChecks },
   ]
 
   const FU_STATUS_STYLE = {
@@ -4388,6 +4391,16 @@ export default function SalesLeadDetail() {
                 </div>
               </Card>
             </div>
+          )}
+
+          {/* ─── TASKS ────────────────────────────────────────────────── */}
+          {activeTab === 'tasks' && (
+            <LinkedTasksPanel
+              linkType="lead"
+              linkId={lead.id}
+              linkLabel={`${leadDisplayName} (${lead.id})`}
+              defaultLocation={[lead.area, lead.city].filter(Boolean).join(', ')}
+            />
           )}
           </div>
           </div>

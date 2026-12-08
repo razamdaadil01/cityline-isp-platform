@@ -24,22 +24,28 @@ function userRole(u) {
   return u.role ?? '—'
 }
 
-export default function TaskModal({ isOpen, task, onClose, onCreated }) {
+export default function TaskModal({ isOpen, task, onClose, onCreated, defaultLink, defaultLocation }) {
   const isEdit = !!task
   const users = getActiveUsers()
   const engineers = users.filter(u => u.role === 'engineer')
   const others = users.filter(u => u.role !== 'engineer')
   const sortedUsers = [...engineers, ...others]
 
+  const initLinkType = task?.link?.type ?? defaultLink?.type ?? ''
+  const initLinkId   = task?.link?.id   ?? defaultLink?.id   ?? ''
+
   const [title, setTitle] = useState(task?.title ?? '')
   const [type, setType] = useState(task?.type ?? 'Collection')
   const [priority, setPriority] = useState(task?.priority ?? 'Medium')
   const [assigneeId, setAssigneeId] = useState(task?.assigneeId ?? '')
   const [dueAt, setDueAt] = useState(task?.dueAt ? new Date(task.dueAt).toISOString().slice(0, 16) : '')
-  const [linkType, setLinkType] = useState(task?.link?.type ?? '')
-  const [linkId, setLinkId] = useState(task?.link?.id ?? '')
-  const [linkSearch, setLinkSearch] = useState(task?.link ? (getLinkLabel(task.link) ?? '') : '')
-  const [location, setLocation] = useState(task?.location ?? '')
+  const [linkType, setLinkType] = useState(initLinkType)
+  const [linkId, setLinkId] = useState(initLinkId)
+  const [linkSearch, setLinkSearch] = useState(
+    task?.link ? (getLinkLabel(task.link) ?? '') :
+    defaultLink ? (getLinkLabel(defaultLink) ?? '') : ''
+  )
+  const [location, setLocation] = useState(task?.location ?? defaultLocation ?? '')
   const [description, setDescription] = useState(task?.description ?? '')
   const [attachments, setAttachments] = useState(task?.attachments ?? [])
   const [attInput, setAttInput] = useState('')

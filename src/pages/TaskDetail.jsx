@@ -10,6 +10,7 @@ import Modal from '../components/ui/Modal'
 import { getTask, subscribeTasks, isOverdue, changeTaskStatus, addTaskComment, updateTask, getLinkLabel } from '../data/tasksStore'
 import { getActiveUsers } from '../data/userStore'
 import TaskModal from '../components/tasks/TaskModal'
+import { useMicroPermission } from '../data/rolesStore'
 
 const STATUS_BADGE = { 'New': 'blue', 'In Progress': 'orange', 'On Hold': 'yellow', 'Completed': 'green', 'Cancelled': 'gray' }
 const PRIORITY_BADGE = { High: 'red', Medium: 'orange', Low: 'gray' }
@@ -85,6 +86,10 @@ export default function TaskDetail() {
   const users = getActiveUsers()
   const assigneeUser = users.find(u => u.id === task.assigneeId)
 
+  const canEdit = useMicroPermission('Tasks', 'editTask')
+  const canCancel = useMicroPermission('Tasks', 'cancelTask')
+  const canChangeStatus = useMicroPermission('Tasks', 'changeTaskStatus')
+
   function handleStart() {
     changeTaskStatus(task.id, 'In Progress', { by: CURRENT_USER })
   }
@@ -148,25 +153,31 @@ export default function TaskDetail() {
           </div>
           {/* Header actions */}
           <div className="flex flex-wrap gap-2">
-            {task.status === 'New' && (
+            {canChangeStatus && task.status === 'New' && (
               <Button icon={<Play size={14} />} onClick={handleStart}>Start</Button>
             )}
-            {task.status === 'In Progress' && (
+            {canChangeStatus && task.status === 'In Progress' && (
               <>
                 <Button icon={<CheckCircle2 size={14} />} onClick={() => setCompleteOpen(true)}>Mark Complete</Button>
                 <Button variant="secondary" icon={<PauseCircle size={14} />} onClick={() => setHoldOpen(true)}>Put On Hold</Button>
               </>
             )}
-            {task.status === 'On Hold' && (
+            {canChangeStatus && task.status === 'On Hold' && (
               <Button icon={<Play size={14} />} onClick={handleResume}>Resume</Button>
             )}
             {!['Completed', 'Cancelled'].includes(task.status) && (
               <>
-                <Button variant="secondary" icon={<Edit2 size={14} />} onClick={() => setEditOpen(true)}>Edit</Button>
-                <Button variant="secondary" icon={<UserCog size={14} />}
-                  onClick={() => { setReassignId(task.assigneeId); setReassignNote(''); setReassignOpen(true) }}>Reassign</Button>
-                <Button variant="secondary" icon={<XCircle size={14} />} onClick={() => { setCancelReason(''); setCancelOpen(true) }}
-                  className="text-red-600 hover:bg-red-50 border-red-200">Cancel Task</Button>
+                {canEdit && (
+                  <Button variant="secondary" icon={<Edit2 size={14} />} onClick={() => setEditOpen(true)}>Edit</Button>
+                )}
+                {canEdit && (
+                  <Button variant="secondary" icon={<UserCog size={14} />}
+                    onClick={() => { setReassignId(task.assigneeId); setReassignNote(''); setReassignOpen(true) }}>Reassign</Button>
+                )}
+                {canCancel && (
+                  <Button variant="secondary" icon={<XCircle size={14} />} onClick={() => { setCancelReason(''); setCancelOpen(true) }}
+                    className="text-red-600 hover:bg-red-50 border-red-200">Cancel Task</Button>
+                )}
               </>
             )}
           </div>
