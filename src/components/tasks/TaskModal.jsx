@@ -4,7 +4,7 @@ import Modal from '../ui/Modal'
 import Button from '../ui/Button'
 import { saveTask, updateTask, TASK_TYPES, TASK_PRIORITIES } from '../../data/tasksStore'
 import { getActiveUsers } from '../../data/userStore'
-import { getCustomers } from '../../data/customersData'
+import { getAllCustomers } from '../../data/customersData'
 import { getLeads } from '../../data/leadsStore'
 import { getTickets } from '../../data/ticketsStore'
 
@@ -63,14 +63,14 @@ export default function TaskModal({ isOpen, task, onClose }) {
   // Auto-prefill location from customer when linked
   useEffect(() => {
     if (linkType === 'customer' && linkId && !location) {
-      const c = getCustomers().find(x => x.id === linkId)
+      const c = getAllCustomers().find(x => x.id === linkId)
       if (c) setLocation([c.area, c.city].filter(Boolean).join(', '))
     }
   }, [linkType, linkId])
 
   // Link picker options
   const linkOptions = (() => {
-    if (linkType === 'customer') return getCustomers().map(c => ({ id: c.id, label: `${c.name} (${c.id})` }))
+    if (linkType === 'customer') return getAllCustomers().map(c => ({ id: c.id, label: `${c.name} (${c.id})` }))
     if (linkType === 'lead') return getLeads().map(l => ({ id: l.id, label: `${l.name}${l.companyName ? ' – ' + l.companyName : ''} (${l.id})` }))
     if (linkType === 'ticket') return getTickets().map(t => ({ id: t.id, label: `${t.id}${t.subject || t.customerName ? ' – ' + (t.subject || t.customerName) : ''}` }))
     return []
