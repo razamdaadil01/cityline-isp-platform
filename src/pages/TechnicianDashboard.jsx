@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { MapContainer, TileLayer, Marker, Popup, Polyline, CircleMarker } from 'react-leaflet'
 import MarkerClusterGroup from 'react-leaflet-cluster'
 import L from 'leaflet'
@@ -129,6 +130,7 @@ function DetailRow({ left, sub, right }) {
 }
 
 function TechnicianDetailModal({ isOpen, onClose, row }) {
+  const navigate = useNavigate()
   if (!row) return null
   const { tech, activeInstalls, activeRecoveries, openTickets, assignmentHoldings, assetHoldings, repairs } = row
 
@@ -241,6 +243,14 @@ function TechnicianDetailModal({ isOpen, onClose, row }) {
                   right={<Badge variant="blue" size="sm">{t.status}</Badge>}
                 />
               ))}
+              {openTasks.length > 0 && (
+                <button
+                  onClick={() => { onClose(); navigate(`/tasks?assignee=${tech.id}&tab=open`) }}
+                  className="mt-1 text-xs text-brand-blue hover:underline"
+                >
+                  View all tasks →
+                </button>
+              )}
             </DetailSection>
           )
         })()}
@@ -323,6 +333,7 @@ function EngineerIncModal({ isOpen, onClose, name, inc, mttr, period }) {
 // ── Main page ─────────────────────────────────────────────────────────────
 
 export default function TechnicianDashboard() {
+  const navigate = useNavigate()
   const canView = useMicroPermission('Technicians', 'viewTechnicianMonitoringDashboard')
 
   const [technicians, setTechnicians] = useState(getAllTechnicians)
@@ -571,7 +582,7 @@ export default function TechnicianDashboard() {
                           <>
                             <td className="px-5 py-3.5">
                               <button
-                                onClick={() => window.location.href = `/tasks?assignee=${row.tech.id}&tab=open`}
+                                onClick={() => navigate(`/tasks?assignee=${row.tech.id}&tab=open`)}
                                 className={`text-xs font-semibold px-2 py-0.5 rounded-full transition-colors ${tc.open > 0 ? 'bg-blue-100 text-blue-700 hover:bg-blue-200' : 'text-gray-400'}`}
                               >
                                 {tc.open} open
@@ -579,7 +590,7 @@ export default function TechnicianDashboard() {
                             </td>
                             <td className="px-5 py-3.5">
                               <button
-                                onClick={() => window.location.href = `/tasks?assignee=${row.tech.id}&tab=overdue`}
+                                onClick={() => navigate(`/tasks?assignee=${row.tech.id}&tab=overdue`)}
                                 className={`text-xs font-semibold px-2 py-0.5 rounded-full transition-colors ${tc.overdue > 0 ? 'bg-red-100 text-red-600 hover:bg-red-200' : 'text-gray-400'}`}
                               >
                                 {tc.overdue} overdue

@@ -91,12 +91,13 @@ export default function Tasks() {
   const [cancelReason, setCancelReason] = useState('')
   const [openMenuId, setOpenMenuId] = useState(null)
   const users = getActiveUsers()
+  const assigneeUser = filterAssignee ? users.find(u => u.id === filterAssignee) : null
 
   useEffect(() => subscribeTasks(setTasks), [])
   useEffect(() => {
     const assigneeParam = searchParams.get('assignee')
-    if (assigneeParam) setFilterAssignee(assigneeParam)
-  }, [])
+    setFilterAssignee(assigneeParam ?? '')
+  }, [searchParams])
   useEffect(() => {
     const close = () => setOpenMenuId(null)
     document.addEventListener('click', close)
@@ -322,6 +323,18 @@ export default function Tasks() {
               </button>
             </div>
           )}
+        </div>
+      )}
+
+      {/* Active filter chips */}
+      {filterAssignee && (
+        <div className="flex flex-wrap gap-2">
+          <span className="inline-flex items-center gap-1.5 text-xs bg-brand-blue/10 text-brand-blue border border-brand-blue/20 px-2.5 py-1 rounded-full">
+            Assignee: <span className="font-medium">{assigneeUser?.name ?? filterAssignee}</span>
+            <button onClick={() => setFilterAssignee('')} className="ml-0.5 hover:text-brand-blue/70 leading-none">
+              <X size={11} />
+            </button>
+          </span>
         </div>
       )}
 
