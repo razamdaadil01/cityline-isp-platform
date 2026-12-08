@@ -1,3 +1,4 @@
+import { useState, useEffect } from 'react'
 import { NavLink, useLocation } from 'react-router-dom'
 import { useSession, logout } from '../../data/sessionStore'
 import {
@@ -51,7 +52,9 @@ import {
   Bell,
   MessageSquare,
   Target,
+  ListChecks,
 } from 'lucide-react'
+import { getTasks, subscribeTasks, isOverdue } from '../../data/tasksStore'
 
 const NAV_ITEMS = [
   { label: 'Dashboard',        icon: LayoutDashboard, to: '/',              exact: true },
@@ -64,6 +67,7 @@ const NAV_ITEMS = [
   },
   { label: 'Installations',    icon: Wrench,          to: '/installations'             },
   { label: 'Technicians',      icon: UserCheck,       to: '/technicians'               },
+  { label: 'Tasks',            icon: ListChecks,      to: '/tasks'                     },
   { label: 'Approvals',        icon: ShieldCheck,     to: '/approvals'                 },
   {
     label: 'Sales & Leads',    icon: TrendingUp,      to: '/sales',         exact: true,
@@ -161,6 +165,14 @@ const NAV_ITEMS = [
 export default function Sidebar({ collapsed }) {
   const location = useLocation()
   const user = useSession()
+  const [overdueCount, setOverdueCount] = useState(() => getTasks().filter(isOverdue).length)
+
+  useEffect(() => {
+    return subscribeTasks(tasks => setOverdueCount(tasks.filter(isOverdue).length))
+  }, [])
+
+  // Per-item badge counts keyed by route
+  const itemBadges = { '/tasks': overdueCount > 0 ? overdueCount : null }
 
   return (
     <aside
@@ -224,6 +236,16 @@ export default function Sidebar({ collapsed }) {
               >
                 <Icon size={18} className="shrink-0" />
                 {!collapsed && <span className="flex-1">{label}</span>}
+                {!collapsed && itemBadges[to] != null && (
+                  <span className="ml-auto min-w-[1.25rem] h-5 px-1 flex items-center justify-center rounded-full bg-red-500 text-white text-[10px] font-bold leading-none">
+                    {itemBadges[to] > 99 ? '99+' : itemBadges[to]}
+                  </span>
+                )}
+                {collapsed && itemBadges[to] != null && (
+                  <span className="absolute top-1 right-1 min-w-[0.875rem] h-3.5 px-0.5 flex items-center justify-center rounded-full bg-red-500 text-white text-[9px] font-bold leading-none">
+                    {itemBadges[to] > 9 ? '9+' : itemBadges[to]}
+                  </span>
+                )}
                 {collapsed && (
                   <div className="absolute left-full ml-2 px-2 py-1 bg-gray-900 text-white text-xs rounded-md
                     opacity-0 group-hover:opacity-100 pointer-events-none whitespace-nowrap z-50 shadow-lg">
