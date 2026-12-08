@@ -13,6 +13,12 @@ import { dispatchNotification } from '../utils/notificationDispatch'
 import { EVENT_LABELS, eventLabel } from '../data/eventLabels'
 import { getTickets, saveTicket, nextTicketNumber, computeSlaDeadline, getCategorySubcategories } from '../data/ticketsStore'
 import { getActiveUsers } from '../data/userStore'
+import { logAudit } from '../data/auditLogStore'
+
+function fmtDate(iso) {
+  if (!iso) return '—'
+  return new Date(iso).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
+}
 
 const EVENT_KEYS = [
   'expiryReminder', 'paymentOverdue3', 'paymentOverdue7', 'cafIncompleteReminder',
@@ -120,16 +126,27 @@ export default function AutomationRules() {
 
   function handleRunPreview() {
     const preview = []
+    const existingTickets = getTickets()
     rules.filter(r => r.active && r.timing !== 'Immediately').forEach(rule => {
       const customers = getMatchingCustomers(rule)
       customers.forEach(customer => {
         const willCreateTicket = rule.eventKey === 'ekycExpiring' && rule.createTicket
+        let ticketInfo = false
+        if (willCreateTicket) {
+          const existing = existingTickets.find(t =>
+            t.customerId === customer.id &&
+            t.source === 'automation' &&
+            t.autoReason === 'eKYC Expiry' &&
+            !['Resolved', 'Closed', 'Cancelled'].includes(t.status)
+          )
+          ticketInfo = existing ? { skip: true, openTicketId: existing.id } : true
+        }
         if (rule.channels.length > 0) {
           rule.channels.forEach(channel => {
-            preview.push({ rule: rule.name, customer: customer.name, customerId: customer.id, channel, ticket: willCreateTicket })
+            preview.push({ rule: rule.name, customer: customer.name, customerId: customer.id, channel, ticket: ticketInfo })
           })
         } else if (willCreateTicket) {
-          preview.push({ rule: rule.name, customer: customer.name, customerId: customer.id, channel: null, ticket: true })
+          preview.push({ rule: rule.name, customer: customer.name, customerId: customer.id, channel: null, ticket: ticketInfo })
         }
       })
     })
@@ -138,7 +155,7 @@ export default function AutomationRules() {
   }
 
   function handleConfirmSend() {
-    let sent = 0, ticketsCreated = 0
+    let sent = 0, ticketsCreated = 0, ticketsSkipped = 0
     const affectedCustomers = new Map()
     const existingTickets = getTickets()
     const now = new Date().toISOString()
@@ -157,28 +174,55 @@ export default function AutomationRules() {
             t.customerId === customer.id &&
             t.source === 'automation' &&
             t.autoReason === 'eKYC Expiry' &&
-            !['Resolved', 'Closed'].includes(t.status)
+            !['Resolved', 'Closed', 'Cancelled'].includes(t.status)
           )
-          if (!alreadyOpen) {
+          if (alreadyOpen) {
+            ticketsSkipped++
+          } else {
             const id = nextTicketNumber()
-            const slaDeadline = computeSlaDeadline(now, rule.ticketPriority ?? 'P2', null)
+            const cat = rule.ticketCategory ?? 'Account'
+            const subcat = rule.ticketSubcategory ?? 'KYC Renewal'
+            const priority = rule.ticketPriority ?? 'P2'
+            const slaDeadline = computeSlaDeadline(now, priority, null)
+            const kycValidity = getKycValidity(customer)
+            const validTillFmt = fmtDate(kycValidity.validTill)
+            const verifiedOnFmt = fmtDate(kycValidity.verifiedOn)
+            const customerType = customer.id.startsWith('ENT') ? 'Corporate' : 'Residential'
             saveTicket({
               id,
               customerId: customer.id,
               customerName: customer.name,
-              title: `eKYC Renewal – ${customer.name}`,
-              category: rule.ticketCategory ?? 'Account',
-              subcategory: rule.ticketSubcategory ?? 'KYC Renewal',
-              priority: rule.ticketPriority ?? 'P2',
-              status: 'Open',
-              assignedTo: rule.ticketAssignTo || null,
+              phone: customer.phone ?? null,
+              branch: customer.branch ?? null,
+              customerType,
+              area: customer.area ?? null,
+              accountNumber: customer.id,
+              subject: `KYC renewal due – valid till ${validTillFmt}`,
+              category: cat,
+              subcategory: subcat,
+              priority,
+              status: 'New',
+              assignedAgent: rule.ticketAssignTo || null,
+              assignedTechnician: null,
               createdAt: now,
               updatedAt: now,
               slaDeadline,
               source: 'automation',
               autoReason: 'eKYC Expiry',
-              description: `Auto-created by automation rule "${rule.name}". Customer KYC requires renewal.`,
-              activity: [{ type: 'created', note: `Auto-created by rule: ${rule.name}`, at: now }],
+              description: `KYC verified on ${verifiedOnFmt} is valid till ${validTillFmt}. Collect fresh KYC documents from the customer. (Auto-created by rule: ${rule.name})`,
+              activityLog: [{ time: now, actor: 'System', action: 'Auto-created by automation rule' }],
+              communicationLog: [],
+              internalNotesLog: [],
+              attachments: [],
+              resolution: null,
+              duplicateOf: null,
+              reopened: false,
+            })
+            logAudit({
+              module: 'Customers',
+              action: 'Edit',
+              details: `KYC renewal ticket ${id} auto-created (valid till ${validTillFmt})`,
+              customerId: customer.id,
             })
             ticketsCreated++
           }
@@ -186,7 +230,7 @@ export default function AutomationRules() {
       })
     })
 
-    setRunResult({ sent, customers: affectedCustomers.size, ticketsCreated })
+    setRunResult({ sent, customers: affectedCustomers.size, ticketsCreated, ticketsSkipped })
     setRunPreview(null)
   }
 
@@ -402,7 +446,13 @@ export default function AutomationRules() {
                         <td className="px-3 py-2 text-gray-700 text-xs">{row.rule}</td>
                         <td className="px-3 py-2 text-gray-700">{row.customer} <span className="text-gray-400 text-xs font-mono">({row.customerId})</span></td>
                         <td className="px-3 py-2">{row.channel ? <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-blue-50 text-blue-700">{row.channel}</span> : <span className="text-gray-400 text-xs">—</span>}</td>
-                        <td className="px-3 py-2">{row.ticket ? <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-amber-50 text-amber-700">Will be created</span> : <span className="text-gray-400 text-xs">—</span>}</td>
+                        <td className="px-3 py-2">
+                          {row.ticket && row.ticket.skip
+                            ? <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-gray-100 text-gray-500">Skipped – open ticket {row.ticket.openTicketId}</span>
+                            : row.ticket
+                              ? <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-amber-50 text-amber-700">Will be created</span>
+                              : <span className="text-gray-400 text-xs">—</span>}
+                        </td>
                       </tr>
                     ))}
                   </tbody>
@@ -423,7 +473,7 @@ export default function AutomationRules() {
       {runResult && (
         <div className="fixed bottom-6 right-6 z-50 flex items-center gap-2 bg-emerald-600 text-white text-sm font-medium px-4 py-2.5 rounded-xl shadow-lg">
           <CheckCircle2 size={16} />
-          Automation run complete — {runResult.sent} message(s) dispatched across {runResult.customers} customer(s){runResult.ticketsCreated > 0 ? `, ${runResult.ticketsCreated} ticket(s) created` : ''}.
+          Automation run complete — {runResult.sent} message(s) dispatched across {runResult.customers} customer(s){runResult.ticketsCreated > 0 ? `, ${runResult.ticketsCreated} ticket(s) created` : ''}{runResult.ticketsSkipped > 0 ? `, ${runResult.ticketsSkipped} skipped (open ticket exists)` : ''}.
           <button onClick={() => setRunResult(null)} className="ml-1 opacity-70 hover:opacity-100"><X size={14} /></button>
         </div>
       )}

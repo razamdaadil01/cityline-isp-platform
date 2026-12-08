@@ -1060,7 +1060,7 @@ function ProfileTab({ customer: initCustomer, notes, setNotes, onSendMessage }) 
             const kv = getKycValidity(cust)
             const KYC_STATE_BADGE = {
               valid:        { cls: 'bg-emerald-50 text-emerald-700 border-emerald-200', label: 'Valid' },
-              expiring:     { cls: 'bg-orange-50 text-orange-700 border-orange-200',   label: `Expiring in ${kv.daysLeft} day${kv.daysLeft !== 1 ? 's' : ''}` },
+              expiring:     { cls: 'bg-orange-50 text-orange-700 border-orange-200',   label: kv.daysLeft === 0 ? 'Expires today' : `Expires in ${kv.daysLeft} day${kv.daysLeft !== 1 ? 's' : ''}` },
               expired:      { cls: 'bg-red-50 text-red-700 border-red-200',            label: 'Expired' },
               not_verified: { cls: 'bg-gray-100 text-gray-500 border-gray-200',        label: 'Not Verified' },
             }

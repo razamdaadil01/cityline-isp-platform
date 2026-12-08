@@ -115,18 +115,26 @@ const _CONNECTION_DATA = {
 //
 // Seeds: 3 expiring within 30 days (one exactly 30 days from today),
 //        1 expired, 1 not_verified, rest valid.
+// Seeds: 3 customers expiring within 30 days (0002: exactly 30 days, 0010: today, 0006: ~20 days),
+//        1 expired KYC on an effectively-Active customer (0004, expiry 2027-06-30),
+//        1 not_verified (0005), all others valid.
+// Calculation (kycValidityMonths = 24 ≈ 730 days):
+//   _relDate(-700) → validTill = today + ~30 days
+//   _relDate(-730) → validTill = today + 0 days  (expires today)
+//   _relDate(-710) → validTill = today + ~20 days
+//   _relDate(-750) → validTill = today - ~20 days (expired)
 const _KYC_VERIFIED_ON = {
-  'RES-2026-0001': _relDate(-365),    // valid (verified ~1 yr ago, 24-mo window → ~12 mo left)
-  'RES-2026-0002': _relDate(-700),    // expiring – verified 700 days ago, 720 limit → ~20 days left
-  'RES-2026-0003': _relDate(-690),    // expiring – ~30 days left (exactly 690 days ago → validTill = today + 30)
-  'RES-2026-0004': _relDate(-730),    // expired  – 730 days ago, limit 720 → expired
+  'RES-2026-0001': _relDate(-365),    // valid – ~12 mo left
+  'RES-2026-0002': _relDate(-700),    // expiring – exactly 30 days left
+  'RES-2026-0003': _relDate(-300),    // valid – ~14 mo left (was expiring, now valid)
+  'RES-2026-0004': _relDate(-750),    // expired – ~20 days ago; customer is active (expiry 2027-06-30)
   'ENT-2026-0001': _relDate(-400),    // valid
   'RES-2026-0005': null,              // not_verified
-  'RES-2026-0006': _relDate(-710),    // expiring – ~10 days left
+  'RES-2026-0006': _relDate(-710),    // expiring – ~20 days left
   'RES-2026-0007': _relDate(-200),    // valid
   'RES-2026-0008': _relDate(-500),    // valid
   'RES-2026-0009': _relDate(-180),    // valid
-  'RES-2026-0010': _relDate(-100),    // valid
+  'RES-2026-0010': _relDate(-730),    // expiring – expires today (0 days left)
 }
 
 const _RAW_CUSTOMERS = [
@@ -310,14 +318,19 @@ export const CUSTOMERS = _RAW_CUSTOMERS.map(c => {
 
 // ── Connection status helper ──────────────────────────────────────────────────
 // Returns { online, lastSeen, jazeServer } for any customer.
-// Falls back gracefully when connectionStatus is missing.
+// Only customers that are effectively Active can be online — expired/suspended/
+// inactive/disconnected customers are always offline (lastSeen is preserved).
 export function getConnectionStatus(customer) {
-  if (customer.connectionStatus) return customer.connectionStatus
-  return {
-    online: customer.status === 'active',
-    lastSeen: customer.status === 'active' ? null : null,
+  const isEffectivelyActive = effectiveStatus(customer) === 'active'
+  const seed = customer.connectionStatus ?? {
+    online: isEffectivelyActive,
+    lastSeen: isEffectivelyActive ? null : null,
     jazeServer: 'Jaze-01',
   }
+  if (!isEffectivelyActive) {
+    return { ...seed, online: false }
+  }
+  return seed
 }
 
 // ── KYC validity helper ───────────────────────────────────────────────────────
