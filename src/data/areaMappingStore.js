@@ -80,6 +80,7 @@ let _stubs = {
     { state: 'Maharashtra', district: 'Mumbai Suburban', area: 'Mumbai', name: 'Goregaon',       siteType: '', branchCode: '', intercomSite: false },
     { state: 'Maharashtra', district: 'Mumbai Suburban', area: 'Mumbai', name: 'Versova',        siteType: '', branchCode: '', intercomSite: false },
     { state: 'Maharashtra', district: 'Mumbai Suburban', area: 'Mumbai', name: 'Andheri East',   siteType: '', branchCode: '', intercomSite: true  },
+    { state: 'Maharashtra', district: 'Mumbai Suburban', area: 'Mumbai', name: 'Malad West',     siteType: '', branchCode: '', intercomSite: false },
   ],
 }
 
