@@ -10,13 +10,14 @@ import markerIcon from 'leaflet/dist/images/marker-icon.png'
 import markerShadow from 'leaflet/dist/images/marker-shadow.png'
 import {
   Search, ChevronDown, Users, ClipboardList, HeadphonesIcon, Package, Wrench,
-  Eye, Lock, MapPin, AlertTriangle, X, Route, ChevronLeft, ChevronRight,
+  Eye, Lock, MapPin, AlertTriangle, X, Route, ChevronLeft, ChevronRight, ListChecks,
 } from 'lucide-react'
 import Badge from '../components/ui/Badge'
 import Button from '../components/ui/Button'
 import Modal from '../components/ui/Modal'
 import { useMicroPermission } from '../data/rolesStore'
 import { getAllTechnicians } from '../data/technicianHelpers'
+import { getTaskCountsForUser, getTasksForLink, getTasks, subscribeTasks, isOverdue, OPEN_TASK_STATUSES } from '../data/tasksStore'
 import { subscribeUsers } from '../data/userStore'
 import { getInstallations, subscribeInstallations, FIELD_ENGINEERS } from '../data/installationsStore'
 import { getRecoveries, subscribeRecoveries, RECOVERY_STATUS_CFG } from '../data/customerRecoveryStore'
@@ -218,6 +219,31 @@ function TechnicianDetailModal({ isOpen, onClose, row }) {
             />
           ))}
         </DetailSection>
+
+        {(() => {
+          const openTasks = getTasks().filter(t => t.assigneeId === tech.id && OPEN_TASK_STATUSES.includes(t.status))
+          const overdueTasks = openTasks.filter(isOverdue)
+          return (
+            <DetailSection title="Open Tasks" icon={ListChecks} count={openTasks.length} empty="No open tasks assigned.">
+              {overdueTasks.map(t => (
+                <DetailRow
+                  key={t.id}
+                  left={`${t.id} — ${t.title}`}
+                  sub={t.type}
+                  right={<Badge variant="red" size="sm">Overdue</Badge>}
+                />
+              ))}
+              {openTasks.filter(t => !isOverdue(t)).map(t => (
+                <DetailRow
+                  key={t.id}
+                  left={`${t.id} — ${t.title}`}
+                  sub={t.type}
+                  right={<Badge variant="blue" size="sm">{t.status}</Badge>}
+                />
+              ))}
+            </DetailSection>
+          )
+        })()}
       </div>
     </Modal>
   )
@@ -326,6 +352,7 @@ export default function TechnicianDashboard() {
   useEffect(() => subscribeAssetRepairs(setRepairs), [])
   useEffect(() => subscribeTickets(() => setTicketsVersion(n => n + 1)), [])
   useEffect(() => subscribeIncentiveSettings(() => setIncSettingsVer(n => n + 1)), [])
+  useEffect(() => subscribeTasks(() => setTicketsVersion(n => n + 1)), [])
 
   const [search, setSearch] = useState('')
   const [zoneFilter, setZoneFilter] = useState('')
@@ -494,7 +521,7 @@ export default function TechnicianDashboard() {
               <table className="w-full">
                 <thead>
                   <tr className="border-b border-surface-border bg-gray-50/60">
-                    {['Technician', 'Branch / Radius', 'Active Jobs', 'Open Tickets', 'Holdings', 'Repairs', 'Actions'].map(h => (
+                    {['Technician', 'Branch / Radius', 'Active Jobs', 'Open Tickets', 'Open Tasks', 'Overdue Tasks', 'Holdings', 'Repairs', 'Actions'].map(h => (
                       <th key={h} className="text-left px-5 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wide whitespace-nowrap">
                         {h}
                       </th>
@@ -504,7 +531,7 @@ export default function TechnicianDashboard() {
                 <tbody className="divide-y divide-surface-border">
                   {filtered.length === 0 ? (
                     <tr>
-                      <td colSpan={7} className="text-center py-12 text-sm text-gray-400">
+                      <td colSpan={9} className="text-center py-12 text-sm text-gray-400">
                         No technicians match your filters.
                       </td>
                     </tr>
@@ -537,6 +564,30 @@ export default function TechnicianDashboard() {
                       <td className="px-5 py-3.5">
                         <Badge variant={row.openTicketCount > 0 ? 'orange' : 'gray'} size="sm">{row.openTicketCount} open</Badge>
                       </td>
+
+                      {(() => {
+                        const tc = getTaskCountsForUser(row.tech.id)
+                        return (
+                          <>
+                            <td className="px-5 py-3.5">
+                              <button
+                                onClick={() => window.location.href = `/tasks?assignee=${row.tech.id}&tab=open`}
+                                className={`text-xs font-semibold px-2 py-0.5 rounded-full transition-colors ${tc.open > 0 ? 'bg-blue-100 text-blue-700 hover:bg-blue-200' : 'text-gray-400'}`}
+                              >
+                                {tc.open} open
+                              </button>
+                            </td>
+                            <td className="px-5 py-3.5">
+                              <button
+                                onClick={() => window.location.href = `/tasks?assignee=${row.tech.id}&tab=overdue`}
+                                className={`text-xs font-semibold px-2 py-0.5 rounded-full transition-colors ${tc.overdue > 0 ? 'bg-red-100 text-red-600 hover:bg-red-200' : 'text-gray-400'}`}
+                              >
+                                {tc.overdue} overdue
+                              </button>
+                            </td>
+                          </>
+                        )
+                      })()}
 
                       <td className="px-5 py-3.5 text-sm text-gray-600">{row.holdingsCount}</td>
 

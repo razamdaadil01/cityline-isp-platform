@@ -21,7 +21,7 @@ import { getCurrentUser as getSessionUser } from './sessionStore'
 // with everyone else's data on this dashboard also not being self-service.
 export const MODULES = [
   'Dashboard', 'Customers', 'Sales', 'Billing', 'Support', 'Technicians',
-  'Network', 'Inventory', 'Projects', 'Reports', 'Settings', 'Resellers', 'Audit Log',
+  'Network', 'Inventory', 'Projects', 'Reports', 'Settings', 'Resellers', 'Audit Log', 'Tasks',
 ]
 
 export const ACTIONS = ['View', 'Create', 'Edit', 'Delete']
@@ -235,6 +235,14 @@ export const MODULE_MICRO_PERMISSIONS = {
     { key: 'viewLiveLocationMap',               label: 'View Live Location Map' },
     { key: 'viewTechnicianDetailDrillDown',     label: 'View Technician Detail Drill-down' },
   ],
+  Tasks: [
+    { key: 'viewTasks',         label: 'View tasks' },
+    { key: 'createTask',        label: 'Create task' },
+    { key: 'editTask',          label: 'Edit task' },
+    { key: 'changeTaskStatus',  label: 'Change task status' },
+    { key: 'cancelTask',        label: 'Cancel task' },
+    { key: 'myTasksOnly',       label: 'My tasks only' },
+  ],
 }
 
 export const MICRO_PERMISSION_MODULES = Object.keys(MODULE_MICRO_PERMISSIONS)
@@ -348,6 +356,7 @@ const SEED = [
       p['Reports']['viewRevenueReport'] = true
       p['Reports']['viewCollectionReport'] = true
       p['Reports']['viewPartnerStoreCollectionReport'] = true
+      p['Tasks']['viewTasks'] = true
       return p
     })(),
   },
@@ -395,6 +404,9 @@ const SEED = [
       // works the customers tied to their assigned tickets, not the whole
       // book.
       p['Customers']['myCustomersOnly'] = true
+      p['Tasks']['viewTasks'] = true
+      p['Tasks']['changeTaskStatus'] = true
+      p['Tasks']['myTasksOnly'] = true
       return p
     })(),
   },
@@ -442,6 +454,9 @@ const SEED = [
       p['Inventory']['editStoreActivateDeactivate'] = true
       p['Inventory']['sendPoReminder'] = true
       p['Inventory']['approvePurchaseOrder'] = true
+      p['Tasks']['viewTasks'] = true
+      p['Tasks']['changeTaskStatus'] = true
+      p['Tasks']['myTasksOnly'] = true
       return p
     })(),
   },
@@ -517,6 +532,7 @@ const SEED = [
       p['Resellers']['viewOutstandingDues'] = true
       p['Audit Log']['viewAuditLog'] = true
       p['Audit Log']['filterByModuleUserAction'] = true
+      p['Tasks']['viewTasks'] = true
       return p
     })(),
   },

@@ -57,6 +57,7 @@ import { render as renderTemplate } from '../utils/templateRender'
 import { renewSubscription, changePlan } from '../utils/subscriptionUtils'
 import { dispatchNotification } from '../utils/notificationDispatch'
 import { getTr069DeviceByCustomerId } from '../data/tr069Store'
+import LinkedTasksPanel from '../components/tasks/LinkedTasksPanel'
 import {
   LineChart, Line, XAxis, YAxis, ResponsiveContainer, ReferenceLine, Tooltip as RechartTooltip,
 } from 'recharts'
@@ -344,13 +345,14 @@ const KYC_STATUS = {
   uploaded: { icon: CheckCircle, color: 'text-brand-blue',  label: 'Uploaded' },
 }
 
-const TABS = ['Profile', 'Package Details', 'Finance', 'Tickets', 'Inventory', 'Network Map', 'TR-069', 'Recordings', 'Activity Logs']
+const TABS = ['Profile', 'Package Details', 'Finance', 'Tickets', 'Tasks', 'Inventory', 'Network Map', 'TR-069', 'Recordings', 'Activity Logs']
 
 const TAB_SLUGS = {
   'Profile':         'profile',
   'Package Details': 'packages',
   'Finance':         'finance',
   'Tickets':         'tickets',
+  'Tasks':           'tasks',
   'Inventory':       'inventory',
   'Network Map':     'network-map',
   'TR-069':          'tr-069',
@@ -5605,6 +5607,7 @@ export default function CustomerDetail() {
           {activeTab === 'Package Details' && <PackagesTab customer={customer} />}
           {activeTab === 'Finance'         && <FinanceTab  customer={customer} />}
           {activeTab === 'Tickets'         && <TicketsTab customer={customer} />}
+          {activeTab === 'Tasks'           && <LinkedTasksPanel linkType="customer" linkId={customer.id} linkLabel={`${customer.name} (${customer.id})`} defaultLocation={[customer.area, customer.city].filter(Boolean).join(', ')} />}
           {activeTab === 'Inventory'       && <InventoryTab customer={customer} />}
           {activeTab === 'Network Map'     && <NetworkMapTab customer={customer} />}
           {activeTab === 'TR-069'          && !isIntercom && <TR069Tab customerId={id} />}

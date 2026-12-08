@@ -9,6 +9,7 @@ import {
 import Button from '../components/ui/Button'
 import Badge from '../components/ui/Badge'
 import Modal from '../components/ui/Modal'
+import LinkedTasksPanel from '../components/tasks/LinkedTasksPanel'
 import AssignTeamModal from '../components/ui/AssignTeamModal'
 import AssignmentOverviewCard from '../components/ui/AssignmentOverviewCard'
 import { FormField, Input, Select, Textarea } from '../components/ui/FormInputs'
@@ -1386,6 +1387,13 @@ export default function SupportTicketDetail() {
               </div>
             )}
           </div>
+
+          <LinkedTasksPanel
+            linkType="ticket"
+            linkId={ticket.id}
+            linkLabel={ticket.id}
+            defaultLocation={ticket.customerAddress ?? ticket.area ?? ''}
+          />
         </div>
       </div>
 
