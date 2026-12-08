@@ -1,6 +1,9 @@
 import { logAudit } from './auditLogStore'
 import { logMessage } from './messageLogStore'
 import { getGeneralSettings } from './generalSettingsStore'
+import { getAllCustomers } from './customersData'
+import { getLeads } from './leadsStore'
+import { getTickets } from './ticketsStore'
 
 export const TASK_TYPES = ['Collection', 'Recovery', 'Follow-up', 'Site Visit', 'Installation Support', 'Other']
 export const TASK_PRIORITIES = ['High', 'Medium', 'Low']
@@ -16,18 +19,38 @@ function _rel(offsetMs) {
   return new Date(Date.now() + offsetMs).toISOString()
 }
 
-// Today at a given HH:MM local time, returned as ISO.
-function _todayAt(hh, mm) {
-  const d = new Date()
-  d.setHours(hh, mm, 0, 0)
-  return d.toISOString()
+// Returns an ISO string for a "due today" time, relative to now.
+// offsetH: 1–4 → try to be that many hours in the future today.
+// If that would go past 23:30, falls back to 10/20/30/40 min from now.
+function _dueToday(offsetH) {
+  const eod = new Date(); eod.setHours(23, 30, 0, 0)
+  const candidate = new Date(Date.now() + offsetH * H)
+  if (candidate <= eod) return candidate.toISOString()
+  const fallback = new Date(Date.now() + offsetH * 10 * 60000)
+  return (fallback <= eod ? fallback : eod).toISOString()
+}
+
+// Resolves the display label for a task link by looking up the real store.
+export function getLinkLabel(link) {
+  if (!link) return null
+  if (link.type === 'customer') {
+    const c = getAllCustomers().find(x => x.id === link.id)
+    if (c) return `${c.name} (${link.id})`
+  }
+  if (link.type === 'lead') {
+    const l = getLeads().find(x => x.id === link.id)
+    if (l) return `${l.companyName || l.name} (${link.id})`
+  }
+  if (link.type === 'ticket') return link.id
+  return link.label ?? link.id
 }
 
 // ── Seed data ──────────────────────────────────────────────────────────────
 // 14 tasks: 3 overdue, 4 due today, 3 upcoming, 3 completed, 1 on hold.
 // Assignees: u3/u5/u8/u9/u11 (engineers), u2/u4 (admin/support acting as sales).
-// Links use real IDs from leadsStore.js, customersData.js, ticketsStore.js.
-const SEED = [
+// Links use real IDs — labels are resolved at render time via getLinkLabel().
+function _buildSeed() {
+  return [
   // ── 3 overdue (status not Completed/Cancelled, dueAt in the past) ─────
   {
     id: 'TSK-2026-0001',
@@ -38,8 +61,8 @@ const SEED = [
     status: 'In Progress',
     assigneeId: 'u3',
     assigneeName: 'Arjun Kumar',
-    dueAt: _rel(-2 * D + 10 * H),
-    link: { type: 'customer', id: 'RES-2026-0001', label: 'Rajan Mehta (RES-2026-0001)' },
+    dueAt: _rel(-3 * H),
+    link: { type: 'customer', id: 'RES-2026-0001' },
     location: 'Koramangala, Bangalore',
     attachments: [],
     createdBy: 'Admin User',
@@ -62,8 +85,8 @@ const SEED = [
     status: 'New',
     assigneeId: 'u5',
     assigneeName: 'Suresh Babu',
-    dueAt: _rel(-1 * D + 14 * H),
-    link: { type: 'ticket', id: 'TKT-2026-000101', label: 'TKT-2026-000101' },
+    dueAt: _rel(-D),
+    link: { type: 'ticket', id: 'TKT-2026-000101' },
     location: 'Electronic City, Bangalore',
     attachments: [{ name: 'router_photo.jpg', size: 240000 }],
     createdBy: 'Admin User',
@@ -85,8 +108,8 @@ const SEED = [
     status: 'In Progress',
     assigneeId: 'u2',
     assigneeName: 'Anita Sharma',
-    dueAt: _rel(-3 * D + 11 * H),
-    link: { type: 'lead', id: 'LD-302', label: 'Meridian Infosystems Ltd (LD-302)' },
+    dueAt: _rel(-2 * D),
+    link: { type: 'lead', id: 'LD-302' },
     location: 'Marathahalli, Bangalore',
     attachments: [],
     createdBy: 'Admin User',
@@ -104,15 +127,15 @@ const SEED = [
   // ── 4 due today ──────────────────────────────────────────────────────────
   {
     id: 'TSK-2026-0004',
-    title: 'Site survey – Priya Pillai premises',
+    title: 'Site survey – Priya Sharma premises',
     description: 'Conduct on-site survey for new FTTH connection feasibility. Check cable route.',
     type: 'Site Visit',
     priority: 'Medium',
     status: 'New',
     assigneeId: 'u8',
     assigneeName: 'Karan Mehta',
-    dueAt: _todayAt(14, 0),
-    link: { type: 'customer', id: 'RES-2026-0002', label: 'Priya Pillai (RES-2026-0002)' },
+    dueAt: _dueToday(1),
+    link: { type: 'customer', id: 'RES-2026-0002' },
     location: 'Andheri West, Mumbai',
     attachments: [],
     createdBy: 'Admin User',
@@ -134,7 +157,7 @@ const SEED = [
     status: 'In Progress',
     assigneeId: 'u9',
     assigneeName: 'Divya Nambiar',
-    dueAt: _todayAt(10, 0),
+    dueAt: _dueToday(2),
     link: null,
     location: 'BTM Layout 2nd Stage, Bangalore',
     attachments: [{ name: 'installation_plan.pdf', size: 320000 }],
@@ -151,15 +174,15 @@ const SEED = [
   },
   {
     id: 'TSK-2026-0006',
-    title: 'Collect overdue balance – Vikram Nair',
+    title: 'Collect overdue balance – Suresh Kumar',
     description: 'Two months outstanding. Last payment bounced. Collect cash or demand draft.',
     type: 'Collection',
     priority: 'Medium',
     status: 'New',
     assigneeId: 'u11',
     assigneeName: 'Suresh Iyer',
-    dueAt: _todayAt(16, 0),
-    link: { type: 'customer', id: 'RES-2026-0003', label: 'Vikram Nair (RES-2026-0003)' },
+    dueAt: _dueToday(3),
+    link: { type: 'customer', id: 'RES-2026-0003' },
     location: 'Andheri West, Mumbai',
     attachments: [],
     createdBy: 'Admin User',
@@ -181,8 +204,8 @@ const SEED = [
     status: 'New',
     assigneeId: 'u4',
     assigneeName: 'Preethi Nair',
-    dueAt: _todayAt(12, 30),
-    link: { type: 'lead', id: 'LD-301', label: 'TechSpark Solutions – Sunil Mehta (LD-301)' },
+    dueAt: _dueToday(4),
+    link: { type: 'lead', id: 'LD-301' },
     location: 'Whitefield, Bangalore',
     attachments: [],
     createdBy: 'Admin User',
@@ -207,7 +230,7 @@ const SEED = [
     assigneeId: 'u3',
     assigneeName: 'Arjun Kumar',
     dueAt: _rel(2 * D + 10 * H),
-    link: { type: 'customer', id: 'RES-2026-0001', label: 'Rajan Mehta (RES-2026-0001)' },
+    link: { type: 'customer', id: 'RES-2026-0001' },
     location: 'Koramangala, Bangalore',
     attachments: [],
     createdBy: 'Admin User',
@@ -230,7 +253,7 @@ const SEED = [
     assigneeId: 'u5',
     assigneeName: 'Suresh Babu',
     dueAt: _rel(5 * D + 11 * H),
-    link: { type: 'customer', id: 'ENT-2026-0001', label: 'ENT-2026-0001' },
+    link: { type: 'customer', id: 'ENT-2026-0001' },
     location: 'Whitefield Tech Park, Bangalore',
     attachments: [],
     createdBy: 'Admin User',
@@ -277,25 +300,25 @@ const SEED = [
     status: 'Completed',
     assigneeId: 'u11',
     assigneeName: 'Suresh Iyer',
-    dueAt: _rel(-5 * D + 14 * H),
+    dueAt: _rel(-D - 3 * H),
     link: null,
     location: 'Versova, Mumbai',
     attachments: [],
     createdBy: 'Admin User',
     createdAt: _rel(-8 * D),
-    updatedAt: _rel(-5 * D + 15 * H),
+    updatedAt: _rel(-D - 2 * H),
     onHoldReason: null,
     completion: {
       remark: 'Collected ₹2,998 via UPI. Customer paid both invoices. Receipt handed over.',
       photoName: 'receipt_suresh_nair.jpg',
-      completedAt: _rel(-5 * D + 15 * H),
+      completedAt: _rel(-D - 2 * H),
       completedBy: 'Suresh Iyer',
     },
     comments: [],
     history: [
       { at: _rel(-8 * D), by: 'Admin User', action: 'Task created and assigned to Suresh Iyer' },
       { at: _rel(-6 * D), by: 'Suresh Iyer', action: 'Status changed to In Progress' },
-      { at: _rel(-5 * D + 15 * H), by: 'Suresh Iyer', action: 'Task marked Completed' },
+      { at: _rel(-D - 2 * H), by: 'Suresh Iyer', action: 'Task marked Completed' },
     ],
   },
   {
@@ -337,24 +360,24 @@ const SEED = [
     status: 'Completed',
     assigneeId: 'u4',
     assigneeName: 'Preethi Nair',
-    dueAt: _rel(-3 * D + 13 * H),
+    dueAt: _rel(-8 * H),
     link: null,
     location: null,
     attachments: [],
     createdBy: 'Admin User',
     createdAt: _rel(-5 * D),
-    updatedAt: _rel(-3 * D + 13 * H),
+    updatedAt: _rel(-6 * H),
     onHoldReason: null,
     completion: {
       remark: 'Customer confirmed renewal. Office visit scheduled for next week.',
       photoName: null,
-      completedAt: _rel(-3 * D + 13 * H),
+      completedAt: _rel(-6 * H),
       completedBy: 'Preethi Nair',
     },
     comments: [],
     history: [
       { at: _rel(-5 * D), by: 'Admin User', action: 'Task created and assigned to Preethi Nair' },
-      { at: _rel(-3 * D + 13 * H), by: 'Preethi Nair', action: 'Task marked Completed' },
+      { at: _rel(-6 * H), by: 'Preethi Nair', action: 'Task marked Completed' },
     ],
   },
 
@@ -383,10 +406,11 @@ const SEED = [
       { at: _rel(-1 * D), by: 'Arjun Kumar', action: 'Status changed to On Hold – Waiting for power team to confirm access slot.' },
     ],
   },
-]
+  ]
+}
 
-let _tasks = [...SEED]
-let _seq = SEED.length + 1
+let _tasks = null
+let _seq = 15
 const _listeners = []
 
 function notify() { _listeners.forEach(fn => fn([..._tasks])) }
@@ -396,8 +420,11 @@ function _nextId() {
   return `TSK-${year}-${String(_seq++).padStart(4, '0')}`
 }
 
-export function getTasks() { return _tasks }
-export function getTask(id) { return _tasks.find(t => t.id === id) ?? null }
+export function getTasks() {
+  if (!_tasks) _tasks = _buildSeed()
+  return _tasks
+}
+export function getTask(id) { return getTasks().find(t => t.id === id) ?? null }
 
 export function isOverdue(task) {
   if (!task.dueAt) return false
@@ -406,11 +433,11 @@ export function isOverdue(task) {
 }
 
 export function getTasksForLink(type, id) {
-  return _tasks.filter(t => t.link?.type === type && t.link?.id === id)
+  return getTasks().filter(t => t.link?.type === type && t.link?.id === id)
 }
 
 export function getTaskCountsForUser(userId) {
-  const userTasks = _tasks.filter(t => t.assigneeId === userId && !CLOSED_TASK_STATUSES.includes(t.status))
+  const userTasks = getTasks().filter(t => t.assigneeId === userId && !CLOSED_TASK_STATUSES.includes(t.status))
   return {
     open: userTasks.length,
     overdue: userTasks.filter(isOverdue).length,
@@ -468,7 +495,7 @@ export function saveTask(data) {
     updatedAt: now,
     history: [{ at: now, by: data.createdBy ?? 'Admin User', action: `Task created and assigned to ${data.assigneeName}` }],
   }
-  _tasks = [task, ..._tasks]
+  _tasks = [task, ...getTasks()]
   notify()
   logAudit({ module: 'Tasks', action: 'Create', details: `Created task ${id}: ${task.title} → ${task.assigneeName}` })
   notifyTaskAssigned(task)
@@ -482,7 +509,7 @@ export function updateTask(id, patch) {
   const historyEntries = []
 
   if (patch.assigneeId && patch.assigneeId !== prev.assigneeId) {
-    historyEntries.push({ at: now, by: patch.updatedBy ?? 'Admin User', action: `Reassigned to ${patch.assigneeName}` })
+    historyEntries.push({ at: now, by: patch.updatedBy ?? 'Admin User', action: `Reassigned from ${prev.assigneeName} to ${patch.assigneeName}` })
   }
   if (patch.dueAt && patch.dueAt !== prev.dueAt) {
     const dueFmt = new Date(patch.dueAt).toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true })
