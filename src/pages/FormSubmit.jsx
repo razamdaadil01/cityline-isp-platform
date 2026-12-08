@@ -9,7 +9,7 @@ import { dispatchNotification } from '../utils/notificationDispatch'
 import { logAudit } from '../data/auditLogStore'
 import { getStates, getDistricts, getAreasList, getLocalities, getLocalityInfo } from '../data/areaMappingStore'
 import { getPlans } from '../data/packagesStore'
-import { getSalesExecutivesByBranch } from '../data/userStore'
+import { getSalesExecutivesByBranch, getUsers } from '../data/userStore'
 
 function InstallationRequestForm({ mod }) {
   const [name, setName] = useState('')
@@ -81,8 +81,29 @@ function InstallationRequestForm({ mod }) {
     // Existing customer detection
     const existingCustomer = getAllCustomers().find(c => c.phone === cleanPhone || c.mobile === cleanPhone)
 
-    // Auto-assign sales exec via branchCode — round-robin across website leads so far
-    const execList = localityInfo?.branchCode ? getSalesExecutivesByBranch(localityInfo.branchCode) : []
+    // Auto-assign sales exec — round-robin across website leads so far.
+    // Primary: exact branchCode match. Fallback: any active user covering another
+    // branch in the same area (same state/district/area locality siblings).
+    const execList = (() => {
+      if (localityInfo?.branchCode) {
+        const primary = getSalesExecutivesByBranch(localityInfo.branchCode)
+        if (primary.length > 0) return primary
+      }
+      if (selState && selDistrict && selArea) {
+        const siblingBranches = new Set(
+          getLocalities(selState, selDistrict, selArea)
+            .map(loc => getLocalityInfo(selState, selDistrict, selArea, loc)?.branchCode)
+            .filter(Boolean)
+        )
+        if (siblingBranches.size > 0) {
+          const fallback = getUsers().filter(u =>
+            u.status === 'active' && u.salesBranches?.some(b => siblingBranches.has(b))
+          )
+          if (fallback.length > 0) return fallback
+        }
+      }
+      return []
+    })()
     const websiteLeadCount = getLeads().filter(l => l.source === 'Website').length
     const assignedExec = execList.length > 0 ? execList[websiteLeadCount % execList.length] : null
 
