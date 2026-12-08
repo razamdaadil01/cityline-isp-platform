@@ -24,6 +24,7 @@ import {
 } from '../data/ticketsStore'
 import { getOutageDetectionSettings, saveOutageDetectionSettings } from '../data/outagesStore'
 import { getBillingSettings, saveBillingSettings, subscribeBillingSettings } from '../data/billingSettingsStore'
+import { getKycSettings, saveKycSettings, subscribeKycSettings } from '../data/kycSettingsStore'
 import { getCleaningIntervalDays, saveCleaningIntervalDays } from '../data/popAlertsStore'
 import {
   getCustomerTypes, getCustomerType, subscribeCustomerTypes, setCustomerTypeStatus,
@@ -193,11 +194,15 @@ function GeneralTab() {
   const [toast, setToast] = useState('')
   const [gracePeriod, setGracePeriod] = useState(() => getBillingSettings().gracePeriodDays)
   const [graceToast, setGraceToast] = useState(false)
+  const [kycMonths, setKycMonths] = useState(() => getKycSettings().kycValidityMonths)
+  const [kycToast, setKycToast] = useState(false)
 
   useEffect(() => subscribeBillingSettings(s => setGracePeriod(s.gracePeriodDays)), [])
+  useEffect(() => subscribeKycSettings(s => setKycMonths(s.kycValidityMonths)), [])
 
   function handleSaveGracePeriod() {
     saveBillingSettings({ gracePeriodDays: Number(gracePeriod) })
+    saveKycSettings({ kycValidityMonths: Number(kycMonths) })
     setGraceToast(true)
     setTimeout(() => setGraceToast(false), 2500)
   }
@@ -338,6 +343,9 @@ function GeneralTab() {
                 </FormField>
                 <FormField label="Grace Period (days)" hint="Days after expiry / due date before the connection is suspended.">
                   <Input type="number" min="0" max="30" value={gracePeriod} onChange={e => setGracePeriod(e.target.value)} />
+                </FormField>
+                <FormField label="KYC Validity (months)" hint="Number of months a verified KYC document remains valid before renewal is required.">
+                  <Input type="number" min="1" max="120" value={kycMonths} onChange={e => setKycMonths(e.target.value)} />
                 </FormField>
               </div>
               <FormField label="Invoice Footer Note">

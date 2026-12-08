@@ -1,6 +1,7 @@
 import { getCustomerType, formatCustomerId, getNextCustomerIdSequence } from './customerTypes'
 import { isRecoveryResolvedForCustomer } from './customerRecoveryStore'
 import { hasSettlementForCustomer } from './settlementStore'
+import { getKycSettings } from './kycSettingsStore'
 
 // TODO: existing customers (CUSTOMERS below, and any already created via
 // addCustomer()) keep their original Customer ID; only new customer
@@ -58,6 +59,74 @@ function _relDate(n) {
   const d = new Date()
   d.setDate(d.getDate() + n)
   return d.toISOString().slice(0, 10)
+}
+
+// Connection status (online/offline) seed data — keyed by customer ID.
+// Most active customers are online; a few active customers are offline.
+// All suspended/expired/inactive/disconnected customers are offline.
+// Server names come from jazeServerStore.js's INITIAL_SERVERS.
+const _CONNECTION_DATA = {
+  'RES-2026-0001': { online: true,  lastSeen: null,            jazeServer: 'Jaze-01' },
+  'RES-2026-0002': { online: true,  lastSeen: null,            jazeServer: 'Jaze-03' },
+  'RES-2026-0003': { online: false, lastSeen: _relDate(-1),    jazeServer: 'Jaze-07' }, // suspended → offline
+  'RES-2026-0004': { online: true,  lastSeen: null,            jazeServer: 'Jaze-01' },
+  'ENT-2026-0001': { online: true,  lastSeen: null,            jazeServer: 'IPACCAT-01' },
+  'RES-2026-0005': { online: false, lastSeen: _relDate(-45),   jazeServer: 'Jaze-02' }, // inactive
+  'RES-2026-0006': { online: false, lastSeen: _relDate(0) + 'T10:00:00.000Z', jazeServer: 'Jaze-06' }, // offline active – 2h ago (approximated)
+  'RES-2026-0007': { online: true,  lastSeen: null,            jazeServer: 'Jaze-08' },
+  'RES-2026-0008': { online: false, lastSeen: _relDate(-30),   jazeServer: 'Jaze-05' }, // expired
+  'RES-2026-0009': { online: true,  lastSeen: null,            jazeServer: 'IPACCAT-02' },
+  'RES-2026-0010': { online: true,  lastSeen: null,            jazeServer: 'Jaze-09' },
+  'RES-2026-0011': { online: false, lastSeen: _relDate(-2),    jazeServer: 'Jaze-10' }, // suspended
+  'RES-2026-0012': { online: true,  lastSeen: null,            jazeServer: 'Jaze-09' },
+  'RES-2026-0013': { online: true,  lastSeen: null,            jazeServer: 'Jaze-03' },
+  'RES-2026-0014': { online: true,  lastSeen: null,            jazeServer: 'Jaze-05' },
+  'RES-2026-0015': { online: false, lastSeen: _relDate(-60),   jazeServer: 'Jaze-07' }, // inactive
+  'RES-2026-0016': { online: true,  lastSeen: null,            jazeServer: 'Jaze-12' },
+  'RES-2026-0017': { online: true,  lastSeen: null,            jazeServer: 'IPACCAT-03' },
+  'RES-2026-0018': { online: false, lastSeen: new Date(Date.now() - 2 * 3600000).toISOString(), jazeServer: 'Jaze-01' }, // offline active – 2h ago
+  'RES-2026-0019': { online: false, lastSeen: _relDate(-15),   jazeServer: 'Jaze-07' }, // expired
+  'RES-2026-0020': { online: true,  lastSeen: null,            jazeServer: 'Jaze-01' },
+  'RES-2026-0021': { online: true,  lastSeen: null,            jazeServer: 'IPACCAT-01' },
+  'RES-2026-0022': { online: false, lastSeen: _relDate(-3),    jazeServer: 'Jaze-04' }, // suspended – 3 days ago
+  'RES-2026-0023': { online: true,  lastSeen: null,            jazeServer: 'Jaze-05' },
+  'RES-2026-0024': { online: true,  lastSeen: null,            jazeServer: 'IPACCAT-04' },
+  'RES-2026-0025': { online: false, lastSeen: _relDate(-90),   jazeServer: 'Jaze-06' }, // inactive
+  'RES-2026-0026': { online: true,  lastSeen: null,            jazeServer: 'Jaze-12' },
+  'RES-2026-0027': { online: false, lastSeen: new Date(Date.now() - 86400000).toISOString(), jazeServer: 'Jaze-01' }, // offline active – 1 day ago
+  'RES-2026-0028': { online: true,  lastSeen: null,            jazeServer: 'Jaze-12' },
+  'RES-2026-0029': { online: true,  lastSeen: null,            jazeServer: 'Jaze-09' },
+  'RES-2026-0030': { online: false, lastSeen: _relDate(-10),   jazeServer: 'Jaze-02' }, // pending disconnection
+  'RES-2026-0031': { online: true,  lastSeen: null,            jazeServer: 'Jaze-01' },
+  'RES-2026-0032': { online: true,  lastSeen: null,            jazeServer: 'Jaze-10' },
+  'RES-2026-0033': { online: true,  lastSeen: null,            jazeServer: 'Jaze-01' },
+  'RES-2026-0034': { online: true,  lastSeen: null,            jazeServer: 'Jaze-10' },
+  'RES-2026-0035': { online: true,  lastSeen: null,            jazeServer: 'Jaze-07' },
+  'RES-2026-0036': { online: true,  lastSeen: null,            jazeServer: 'Jaze-08' },
+  'RES-2026-0037': { online: true,  lastSeen: null,            jazeServer: 'Jaze-01' },
+}
+
+// KYC verification date seed — relative to today so validity states stay realistic.
+// kycValidityMonths default = 24.  State logic in getKycValidity():
+//   expiring  = ≤ 30 days left
+//   expired   = validTill < today
+//   not_verified = no verifiedOn
+//   valid     = everything else
+//
+// Seeds: 3 expiring within 30 days (one exactly 30 days from today),
+//        1 expired, 1 not_verified, rest valid.
+const _KYC_VERIFIED_ON = {
+  'RES-2026-0001': _relDate(-365),    // valid (verified ~1 yr ago, 24-mo window → ~12 mo left)
+  'RES-2026-0002': _relDate(-700),    // expiring – verified 700 days ago, 720 limit → ~20 days left
+  'RES-2026-0003': _relDate(-690),    // expiring – ~30 days left (exactly 690 days ago → validTill = today + 30)
+  'RES-2026-0004': _relDate(-730),    // expired  – 730 days ago, limit 720 → expired
+  'ENT-2026-0001': _relDate(-400),    // valid
+  'RES-2026-0005': null,              // not_verified
+  'RES-2026-0006': _relDate(-710),    // expiring – ~10 days left
+  'RES-2026-0007': _relDate(-200),    // valid
+  'RES-2026-0008': _relDate(-500),    // valid
+  'RES-2026-0009': _relDate(-180),    // valid
+  'RES-2026-0010': _relDate(-100),    // valid
 }
 
 const _RAW_CUSTOMERS = [
@@ -221,10 +290,60 @@ function _seedSubscription(c) {
   }
 }
 
-export const CUSTOMERS = _RAW_CUSTOMERS.map(c => ({
-  ...c,
-  subscription: c.subscription ?? _seedSubscription(c),
-}))
+export const CUSTOMERS = _RAW_CUSTOMERS.map(c => {
+  const connSeed = _CONNECTION_DATA[c.id]
+  const kycVerifiedOn = _KYC_VERIFIED_ON.hasOwnProperty(c.id) ? _KYC_VERIFIED_ON[c.id] : _relDate(-365)
+  return {
+    ...c,
+    subscription: c.subscription ?? _seedSubscription(c),
+    connectionStatus: connSeed ?? {
+      online: c.status === 'active',
+      lastSeen: c.status === 'active' ? null : _relDate(-30),
+      jazeServer: 'Jaze-01',
+    },
+    kyc: {
+      ...(c.kyc ?? {}),
+      verifiedOn: kycVerifiedOn,
+    },
+  }
+})
+
+// ── Connection status helper ──────────────────────────────────────────────────
+// Returns { online, lastSeen, jazeServer } for any customer.
+// Falls back gracefully when connectionStatus is missing.
+export function getConnectionStatus(customer) {
+  if (customer.connectionStatus) return customer.connectionStatus
+  return {
+    online: customer.status === 'active',
+    lastSeen: customer.status === 'active' ? null : null,
+    jazeServer: 'Jaze-01',
+  }
+}
+
+// ── KYC validity helper ───────────────────────────────────────────────────────
+// Returns { verifiedOn, validTill, daysLeft, state }
+// state: 'valid' | 'expiring' | 'expired' | 'not_verified'
+export function getKycValidity(customer) {
+  const verifiedOn = customer.kyc?.verifiedOn ?? null
+  if (!verifiedOn) return { verifiedOn: null, validTill: null, daysLeft: null, state: 'not_verified' }
+
+  const { kycValidityMonths = 24 } = getKycSettings()
+  const verifiedDate = new Date(verifiedOn)
+  const validTillDate = new Date(verifiedDate)
+  validTillDate.setMonth(validTillDate.getMonth() + kycValidityMonths)
+  const validTill = validTillDate.toISOString().slice(0, 10)
+
+  const today = new Date()
+  today.setHours(0, 0, 0, 0)
+  const daysLeft = Math.round((validTillDate - today) / 86400000)
+
+  let state
+  if (daysLeft < 0) state = 'expired'
+  else if (daysLeft <= 30) state = 'expiring'
+  else state = 'valid'
+
+  return { verifiedOn, validTill, daysLeft, state }
+}
 
 // ── Status values ─────────────────────────────────────────────────────────────
 // Core ISP customer status lifecycle (RES-/ENT- customers only — Intercom

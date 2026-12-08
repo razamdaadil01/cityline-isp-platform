@@ -16,7 +16,7 @@ import Button from '../components/ui/Button'
 import Card, { CardHeader } from '../components/ui/Card'
 import Modal from '../components/ui/Modal'
 import { FormField, Input, Select, Textarea } from '../components/ui/FormInputs'
-import { getAllCustomers, subscribeCustomers, updateCustomer, effectiveStatus } from '../data/customersData'
+import { getAllCustomers, subscribeCustomers, updateCustomer, effectiveStatus, getConnectionStatus, getKycValidity } from '../data/customersData'
 import { getBadgesForCustomer, subscribeLoyaltyBadges, getLoyaltyBadges, colorFor } from '../data/loyaltyBadgesStore'
 import { exportCsv } from '../utils/csvExport'
 import { computeExpiry, getCustomerSubscription, computeGst } from '../utils/customerUtils'
@@ -125,7 +125,8 @@ function makeCustomerFromBase(id) {
         }
       : (base.customerType ? { customerType: base.customerType } : {})),
     status: base.status,
-    online: base.status === 'active',
+    online: getConnectionStatus(base).online,
+    connectionStatus: getConnectionStatus(base),
     services: base.services ?? [],
     // Package Details' per-package subscription records (plan/speed/
     // validity/amount/dates) — null until Add Service (PackagesTab)
@@ -205,6 +206,7 @@ function makeCustomerFromBase(id) {
       docVerified: base.kyc?.docVerified ?? false,
       docComment: base.kyc?.docComment ?? '',
       documents: base.kyc?.documents ?? {},
+      verifiedOn: base.kyc?.verifiedOn ?? null,
     },
     dnd: base.dnd ?? null,
     billingType: base.billingType ?? 'Prepaid',
@@ -1053,6 +1055,32 @@ function ProfileTab({ customer: initCustomer, notes, setNotes, onSendMessage }) 
               ? editBtn(() => startEdit(setP7, { docVerified: kyc.docVerified, docComment: kyc.docComment }))
               : null
           } />
+          {/* KYC validity row */}
+          {(() => {
+            const kv = getKycValidity(cust)
+            const KYC_STATE_BADGE = {
+              valid:        { cls: 'bg-emerald-50 text-emerald-700 border-emerald-200', label: 'Valid' },
+              expiring:     { cls: 'bg-orange-50 text-orange-700 border-orange-200',   label: `Expiring in ${kv.daysLeft} day${kv.daysLeft !== 1 ? 's' : ''}` },
+              expired:      { cls: 'bg-red-50 text-red-700 border-red-200',            label: 'Expired' },
+              not_verified: { cls: 'bg-gray-100 text-gray-500 border-gray-200',        label: 'Not Verified' },
+            }
+            const cfg = KYC_STATE_BADGE[kv.state]
+            return (
+              <div className="mb-3 pb-3 border-b border-surface-border flex flex-wrap items-center gap-4 text-sm">
+                <div>
+                  <span className="text-xs text-gray-400 uppercase tracking-wide font-medium mr-1.5">Verified on</span>
+                  <span className="text-gray-700 font-medium">{kv.verifiedOn ?? '—'}</span>
+                </div>
+                <div>
+                  <span className="text-xs text-gray-400 uppercase tracking-wide font-medium mr-1.5">Valid till</span>
+                  <span className="text-gray-700 font-medium">{kv.validTill ?? '—'}</span>
+                </div>
+                <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold border ${cfg.cls}`}>
+                  {cfg.label}
+                </span>
+              </div>
+            )
+          })()}
           <div className="space-y-3">
             {/* ID Proof */}
             <div className="py-2 border-b border-surface-border">
@@ -5354,10 +5382,40 @@ export default function CustomerDetail() {
                     <CreditCardIcon size={10} />{customer.billingType}
                   </span>
                 )}
-                <span className={`flex items-center gap-1 text-xs font-medium ${customer.online ? 'text-emerald-600' : 'text-gray-400'}`}>
-                  {customer.online ? <Wifi size={12} /> : <WifiOff size={12} />}
-                  {customer.online ? 'Online' : 'Offline'}
-                </span>
+                {(() => {
+                  const cs = customer.connectionStatus ?? { online: customer.online, lastSeen: null, jazeServer: '' }
+                  const relLastSeen = cs.lastSeen ? (() => {
+                    const diff = Date.now() - new Date(cs.lastSeen).getTime()
+                    const h = Math.round(diff / 3600000)
+                    if (h < 1) return 'just now'
+                    if (h < 24) return `${h}h ago`
+                    const d = Math.round(h / 24)
+                    return `${d}d ago`
+                  })() : 'never'
+                  return (
+                    <span
+                      title={`Jaze server: ${cs.jazeServer || '—'}`}
+                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold border cursor-default ${cs.online ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-gray-100 text-gray-500 border-gray-200'}`}
+                    >
+                      <span className={`w-1.5 h-1.5 rounded-full ${cs.online ? 'bg-emerald-500' : 'bg-red-400'}`} />
+                      {cs.online ? 'Online' : `Offline · last seen ${relLastSeen}`}
+                    </span>
+                  )
+                })()}
+                {(() => {
+                  const kv = getKycValidity(customer)
+                  if (kv.state === 'expiring') return (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold bg-orange-50 text-orange-700 border border-orange-200">
+                      KYC expiring
+                    </span>
+                  )
+                  if (kv.state === 'expired') return (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold bg-red-50 text-red-700 border border-red-200">
+                      KYC expired
+                    </span>
+                  )
+                  return null
+                })()}
               </div>
               <p className="text-sm text-gray-500 mb-2">
                 <span className="font-mono font-semibold text-brand-blue">{customer.id}</span>

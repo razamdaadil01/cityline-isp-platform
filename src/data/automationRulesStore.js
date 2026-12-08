@@ -43,9 +43,25 @@ let _rules = [
     audience: { area: '', billingType: '', plan: '' },
     active: true,
   },
+  {
+    id: 'AR-005',
+    name: 'eKYC expiring – raise KYC renewal ticket 30 days before',
+    eventKey: 'ekycExpiring',
+    timing: 'Days before',
+    days: 30,
+    channels: ['SMS', 'WhatsApp'],
+    templateOverride: null,
+    audience: { area: '', billingType: '', plan: '' },
+    active: true,
+    createTicket: true,
+    ticketCategory: 'Account',
+    ticketSubcategory: 'KYC Renewal',
+    ticketAssignTo: '',
+    ticketPriority: 'P2',
+  },
 ]
 
-let _seq = 5
+let _seq = 6
 let _listeners = []
 
 function notify() { _listeners.forEach(fn => fn(_rules)) }

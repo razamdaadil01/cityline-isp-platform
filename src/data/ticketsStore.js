@@ -107,6 +107,7 @@ export let CATEGORY_SUBCATEGORIES = {
   ],
   Account: [
     { name: 'KYC Update',     slaHours: 8, active: true },
+    { name: 'KYC Renewal',    slaHours: 8, active: true },
     { name: 'Address Change', slaHours: 8, active: true },
   ],
   // Own category rather than a subcategory under Account — Phase 1's
