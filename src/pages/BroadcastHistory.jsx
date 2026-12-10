@@ -32,7 +32,7 @@ export default function BroadcastHistory() {
     .sort((a, b) => b.date.localeCompare(a.date))
 
   return (
-    <div className="p-6 max-w-7xl mx-auto space-y-6">
+    <div className="p-6 space-y-6">
       <h1 className="text-xl font-semibold text-gray-900">Broadcast History</h1>
 
       {/* Filter bar */}
