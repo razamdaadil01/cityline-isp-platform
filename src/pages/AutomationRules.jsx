@@ -14,6 +14,7 @@ import { EVENT_LABELS, eventLabel } from '../data/eventLabels'
 import { getTickets, saveTicket, nextTicketNumber, computeSlaDeadline, getCategorySubcategories } from '../data/ticketsStore'
 import { getActiveUsers } from '../data/userStore'
 import { logAudit } from '../data/auditLogStore'
+import { getMessageLog, subscribeMessageLog } from '../data/messageLogStore'
 
 function fmtDate(iso) {
   if (!iso) return '—'
@@ -91,8 +92,13 @@ function getMatchingCustomers(rule) {
   })
 }
 
+function sevenDaysAgo() {
+  return new Date(Date.now() - 7 * 86400000).toISOString().slice(0, 10)
+}
+
 export default function AutomationRules() {
   const [rules, setRules] = useState(getAutomationRules)
+  const [messageLog, setMessageLog] = useState(getMessageLog)
   const [modalOpen, setModalOpen] = useState(false)
   const [editRule, setEditRule] = useState(null)
   const [form, setForm] = useState(EMPTY_RULE)
@@ -101,6 +107,12 @@ export default function AutomationRules() {
   const [runResult, setRunResult] = useState(null)
 
   useEffect(() => subscribeAutomationRules(setRules), [])
+  useEffect(() => subscribeMessageLog(setMessageLog), [])
+
+  const cutoff = sevenDaysAgo()
+  const activeCount = rules.filter(r => r.active).length
+  const msgSent7d = messageLog.filter(m => m.source === 'Automation' && m.status === 'Sent' && m.time.slice(0, 10) >= cutoff).length
+  const tickets7d = getTickets().filter(t => t.source === 'automation' && (t.createdAt ?? '').slice(0, 10) >= cutoff).length
 
   function openAdd() { setEditRule(null); setForm(EMPTY_RULE); setModalOpen(true) }
   function openEdit(rule) { setEditRule(rule); setForm({ ...rule, audience: { ...rule.audience } }); setModalOpen(true) }
@@ -235,7 +247,7 @@ export default function AutomationRules() {
   }
 
   return (
-    <div className="p-6 space-y-5 max-w-5xl mx-auto">
+    <div className="p-6 space-y-5">
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-xl font-bold text-gray-900">Automation Rules</h1>
@@ -249,52 +261,89 @@ export default function AutomationRules() {
         </div>
       </div>
 
+      {/* KPI row */}
+      <div className="grid grid-cols-3 gap-4">
+        <div className="bg-white rounded-xl border border-gray-200 px-5 py-4">
+          <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1">Active Rules</p>
+          <p className="text-2xl font-bold text-gray-900">{activeCount}</p>
+          <p className="text-xs text-gray-400 mt-0.5">{rules.length} total</p>
+        </div>
+        <div className="bg-white rounded-xl border border-gray-200 px-5 py-4">
+          <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1">Messages Sent (last 7 days)</p>
+          <p className="text-2xl font-bold text-blue-700">{msgSent7d}</p>
+          <p className="text-xs text-gray-400 mt-0.5">via automation</p>
+        </div>
+        <div className="bg-white rounded-xl border border-gray-200 px-5 py-4">
+          <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1">Tickets Auto-created (last 7 days)</p>
+          <p className="text-2xl font-bold text-amber-600">{tickets7d}</p>
+          <p className="text-xs text-gray-400 mt-0.5">eKYC & other rules</p>
+        </div>
+      </div>
+
       {/* Rules Table */}
       <div className="bg-white rounded-xl border border-gray-200 overflow-hidden">
         <table className="w-full text-sm">
           <thead>
             <tr className="border-b border-gray-100 bg-gray-50">
-              <th className="px-4 py-3 text-left font-semibold text-gray-600">Rule Name</th>
+              <th className="px-4 py-3 text-left font-semibold text-gray-600 w-72">Rule Name</th>
               <th className="px-4 py-3 text-left font-semibold text-gray-600">Event</th>
-              <th className="px-4 py-3 text-left font-semibold text-gray-600">Timing</th>
+              <th className="px-4 py-3 text-left font-semibold text-gray-600 whitespace-nowrap">Timing</th>
               <th className="px-4 py-3 text-left font-semibold text-gray-600">Channels</th>
+              <th className="px-4 py-3 text-left font-semibold text-gray-600">Last Run</th>
               <th className="px-4 py-3 text-left font-semibold text-gray-600">Active</th>
               <th className="px-4 py-3 text-right font-semibold text-gray-600">Actions</th>
             </tr>
           </thead>
           <tbody>
-            {rules.map(rule => (
-              <tr key={rule.id} className="border-b border-gray-100 hover:bg-gray-50">
-                <td className="px-4 py-3 font-medium text-gray-900">{rule.name}</td>
-                <td className="px-4 py-3 text-gray-600">{eventLabel(rule.eventKey)}</td>
-                <td className="px-4 py-3 text-gray-600">
-                  {rule.timing === 'Immediately' ? 'Immediately' : `${rule.timing.replace('Days', '')} ${rule.days} day${rule.days !== 1 ? 's' : ''}`}
-                </td>
-                <td className="px-4 py-3">
-                  <div className="flex gap-1 flex-wrap">
-                    {rule.channels.map(ch => (
-                      <span key={ch} className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-blue-50 text-blue-700">{ch}</span>
-                    ))}
-                  </div>
-                </td>
-                <td className="px-4 py-3">
-                  <button
-                    onClick={() => handleToggleActive(rule)}
-                    className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${rule.active ? 'bg-brand-blue' : 'bg-gray-200'}`}
-                  >
-                    <span className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${rule.active ? 'translate-x-4' : 'translate-x-0'}`} />
-                  </button>
-                </td>
-                <td className="px-4 py-3">
-                  <div className="flex justify-end gap-1">
-                    <button onClick={() => openEdit(rule)} className="p-1.5 rounded-lg text-gray-400 hover:text-brand-blue hover:bg-blue-50 transition-colors"><Edit2 size={14} /></button>
-                    <button onClick={() => setDeleteConfirm(rule.id)} className="p-1.5 rounded-lg text-gray-400 hover:text-red-500 hover:bg-red-50 transition-colors"><Trash2 size={14} /></button>
-                  </div>
-                </td>
-              </tr>
-            ))}
+            {rules.map(rule => {
+              const ruleMessages = messageLog.filter(m => m.source === 'Automation' && m.eventKey === rule.eventKey)
+              const lastMsg = ruleMessages.length > 0
+                ? ruleMessages.reduce((a, b) => (a.time > b.time ? a : b))
+                : null
+              const lastRunTickets = lastMsg
+                ? getTickets().filter(t => t.source === 'automation' && t.createdAt && t.createdAt.slice(0, 10) === lastMsg.time.slice(0, 10)).length
+                : 0
+              return (
+                <tr key={rule.id} className="border-b border-gray-100 hover:bg-gray-50">
+                  <td className="px-4 py-3 font-medium text-gray-900">{rule.name}</td>
+                  <td className="px-4 py-3 text-gray-600">{eventLabel(rule.eventKey)}</td>
+                  <td className="px-4 py-3 text-gray-600 whitespace-nowrap">
+                    {rule.timing === 'Immediately' ? 'Immediately' : `${rule.timing.replace('Days', '')} ${rule.days} day${rule.days !== 1 ? 's' : ''}`}
+                  </td>
+                  <td className="px-4 py-3">
+                    <div className="flex gap-1 flex-wrap">
+                      {rule.channels.map(ch => (
+                        <span key={ch} className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-blue-50 text-blue-700">{ch}</span>
+                      ))}
+                    </div>
+                  </td>
+                  <td className="px-4 py-3 text-xs text-gray-500">
+                    {lastMsg ? (
+                      <div>
+                        <div className="font-mono">{lastMsg.time.slice(0, 16).replace('T', ' ')}</div>
+                        <div className="text-gray-400 mt-0.5">{ruleMessages.filter(m => m.time.slice(0, 10) === lastMsg.time.slice(0, 10)).length} msg{lastRunTickets > 0 ? ` · ${lastRunTickets} ticket${lastRunTickets !== 1 ? 's' : ''}` : ''}</div>
+                      </div>
+                    ) : <span className="text-gray-300">—</span>}
+                  </td>
+                  <td className="px-4 py-3">
+                    <button
+                      onClick={() => handleToggleActive(rule)}
+                      className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${rule.active ? 'bg-brand-blue' : 'bg-gray-200'}`}
+                    >
+                      <span className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${rule.active ? 'translate-x-4' : 'translate-x-0'}`} />
+                    </button>
+                  </td>
+                  <td className="px-4 py-3">
+                    <div className="flex justify-end gap-1">
+                      <button onClick={() => openEdit(rule)} className="p-1.5 rounded-lg text-gray-400 hover:text-brand-blue hover:bg-blue-50 transition-colors"><Edit2 size={14} /></button>
+                      <button onClick={() => setDeleteConfirm(rule.id)} className="p-1.5 rounded-lg text-gray-400 hover:text-red-500 hover:bg-red-50 transition-colors"><Trash2 size={14} /></button>
+                    </div>
+                  </td>
+                </tr>
+              )
+            })}
             {rules.length === 0 && (
-              <tr><td colSpan={6} className="px-4 py-8 text-center text-gray-400 text-sm">No automation rules configured.</td></tr>
+              <tr><td colSpan={7} className="px-4 py-8 text-center text-gray-400 text-sm">No automation rules configured.</td></tr>
             )}
           </tbody>
         </table>

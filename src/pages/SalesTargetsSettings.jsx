@@ -135,81 +135,84 @@ export default function SalesTargetsSettings() {
   const detailInc = detailExec ? computeSalesIncentive(detailExec, period) : null
 
   return (
-    <div className="p-6 space-y-6 max-w-4xl mx-auto">
+    <div className="p-6 space-y-6">
       <div>
         <h1 className="text-xl font-bold text-gray-900">Targets &amp; Incentives</h1>
         <p className="text-sm text-gray-500 mt-0.5">Configure incentive amounts and monthly connection targets</p>
       </div>
 
-      {/* Incentive amounts card */}
-      <div className="bg-white rounded-xl border border-gray-200 p-5 space-y-4">
-        <h2 className="text-sm font-bold text-gray-800">Incentive Amounts (per new connection, earned on first payment)</h2>
-        <div className="grid grid-cols-2 gap-4 max-w-sm">
-          <div>
-            <label className="block text-xs font-semibold text-gray-600 mb-1">Residential (₹)</label>
-            <input
-              type="number" min={0}
-              value={form.salesResidential}
-              onChange={e => setForm(f => ({ ...f, salesResidential: e.target.value }))}
-              className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#0A8DCD]/30"
-            />
+      {/* Incentive cards — side by side at xl+ */}
+      <div className="grid gap-5 xl:grid-cols-2">
+        {/* Sales Incentive card */}
+        <div className="bg-white rounded-xl border border-gray-200 p-5 space-y-4">
+          <h2 className="text-sm font-bold text-gray-800">Sales Incentive Amounts (per new connection, earned on first payment)</h2>
+          <div className="grid grid-cols-2 gap-4 max-w-sm">
+            <div>
+              <label className="block text-xs font-semibold text-gray-600 mb-1">Residential (₹)</label>
+              <input
+                type="number" min={0}
+                value={form.salesResidential}
+                onChange={e => setForm(f => ({ ...f, salesResidential: e.target.value }))}
+                className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#0A8DCD]/30"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-gray-600 mb-1">Corporate (₹)</label>
+              <input
+                type="number" min={0}
+                value={form.salesCorporate}
+                onChange={e => setForm(f => ({ ...f, salesCorporate: e.target.value }))}
+                className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#0A8DCD]/30"
+              />
+            </div>
           </div>
-          <div>
-            <label className="block text-xs font-semibold text-gray-600 mb-1">Corporate (₹)</label>
-            <input
-              type="number" min={0}
-              value={form.salesCorporate}
-              onChange={e => setForm(f => ({ ...f, salesCorporate: e.target.value }))}
-              className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#0A8DCD]/30"
-            />
+          <div className="flex items-center gap-3">
+            <Button onClick={handleSaveSettings} icon={saved ? <CheckCircle2 size={15} /> : <Target size={15} />}>
+              {saved ? 'Saved' : 'Save Changes'}
+            </Button>
+            {saved && <span className="text-sm text-emerald-600 font-medium">Incentive amounts updated.</span>}
           </div>
         </div>
-        <div className="flex items-center gap-3">
-          <Button onClick={handleSaveSettings} icon={saved ? <CheckCircle2 size={15} /> : <Target size={15} />}>
-            {saved ? 'Saved' : 'Save Changes'}
-          </Button>
-          {saved && <span className="text-sm text-emerald-600 font-medium">Incentive amounts updated.</span>}
-        </div>
-      </div>
 
-      {/* Engineer Incentives card */}
-      <div className="bg-white rounded-xl border border-gray-200 p-5 space-y-4">
-        <h2 className="text-sm font-bold text-gray-800">Engineer Incentives (per completed job)</h2>
-        <div className="grid grid-cols-3 gap-4 max-w-lg">
-          <div>
-            <label className="block text-xs font-semibold text-gray-600 mb-1">Ticket Resolved (₹)</label>
-            <input
-              type="number" min={0}
-              value={form.engineerTicket ?? 30}
-              onChange={e => setForm(f => ({ ...f, engineerTicket: e.target.value }))}
-              className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#0A8DCD]/30"
-            />
+        {/* Engineer Incentive card */}
+        <div className="bg-white rounded-xl border border-gray-200 p-5 space-y-4">
+          <h2 className="text-sm font-bold text-gray-800">Engineer Incentives (per completed job)</h2>
+          <div className="grid grid-cols-3 gap-4">
+            <div>
+              <label className="block text-xs font-semibold text-gray-600 mb-1">Ticket Resolved (₹)</label>
+              <input
+                type="number" min={0}
+                value={form.engineerTicket ?? 30}
+                onChange={e => setForm(f => ({ ...f, engineerTicket: e.target.value }))}
+                className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#0A8DCD]/30"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-gray-600 mb-1">Installation Completed (₹)</label>
+              <input
+                type="number" min={0}
+                value={form.engineerInstallation ?? 150}
+                onChange={e => setForm(f => ({ ...f, engineerInstallation: e.target.value }))}
+                className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#0A8DCD]/30"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-gray-600 mb-1">Hardware Recovery (₹)</label>
+              <input
+                type="number" min={0}
+                value={form.engineerRecovery ?? 50}
+                onChange={e => setForm(f => ({ ...f, engineerRecovery: e.target.value }))}
+                className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#0A8DCD]/30"
+              />
+            </div>
           </div>
-          <div>
-            <label className="block text-xs font-semibold text-gray-600 mb-1">Installation Completed (₹)</label>
-            <input
-              type="number" min={0}
-              value={form.engineerInstallation ?? 150}
-              onChange={e => setForm(f => ({ ...f, engineerInstallation: e.target.value }))}
-              className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#0A8DCD]/30"
-            />
+          <p className="text-xs text-gray-400">Not eligible if the ticket was reopened or the same customer raised a new ticket within 7 days of resolution.</p>
+          <div className="flex items-center gap-3">
+            <Button onClick={handleSaveEngSettings} icon={engSaved ? <CheckCircle2 size={15} /> : <Target size={15} />}>
+              {engSaved ? 'Saved' : 'Save Changes'}
+            </Button>
+            {engSaved && <span className="text-sm text-emerald-600 font-medium">Engineer incentive amounts updated.</span>}
           </div>
-          <div>
-            <label className="block text-xs font-semibold text-gray-600 mb-1">Hardware Recovery (₹)</label>
-            <input
-              type="number" min={0}
-              value={form.engineerRecovery ?? 50}
-              onChange={e => setForm(f => ({ ...f, engineerRecovery: e.target.value }))}
-              className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#0A8DCD]/30"
-            />
-          </div>
-        </div>
-        <p className="text-xs text-gray-400">Not eligible if the ticket was reopened or the same customer raised a new ticket within 7 days of resolution.</p>
-        <div className="flex items-center gap-3">
-          <Button onClick={handleSaveEngSettings} icon={engSaved ? <CheckCircle2 size={15} /> : <Target size={15} />}>
-            {engSaved ? 'Saved' : 'Save Changes'}
-          </Button>
-          {engSaved && <span className="text-sm text-emerald-600 font-medium">Engineer incentive amounts updated.</span>}
         </div>
       </div>
 
