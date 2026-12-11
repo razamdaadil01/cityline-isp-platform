@@ -507,9 +507,6 @@ function ProfileTab({ customer: initCustomer, notes, setNotes, onSendMessage }) 
   const [viewDoc, setViewDoc] = useState(null)
   const [savedNotes, setSavedNotes] = useState(() => Array.isArray(cust.notesArray) ? cust.notesArray : [])
   const [profileToast, setProfileToast] = useState(null)
-  const [dndModalOpen, setDndModalOpen] = useState(false)
-  const [dndDraftReason, setDndDraftReason] = useState('')
-
   const [loyaltyTick, setLoyaltyTick] = useState(0)
   useEffect(() => subscribeLoyaltyBadges(() => setLoyaltyTick(t => t + 1)), [])
   const custBadges = useMemo(() => getBadgesForCustomer(cust), [cust, loyaltyTick])
@@ -1256,30 +1253,6 @@ function ProfileTab({ customer: initCustomer, notes, setNotes, onSendMessage }) 
           )}
         </Card>
 
-        {/* Communication preferences */}
-        <Card>
-          <CardHeader title="Communication Preferences" subtitle="Controls promotional message delivery" />
-          <div className="flex items-start justify-between gap-4 mt-3">
-            <div className="min-w-0">
-              <p className="text-sm font-medium text-gray-700 flex items-center gap-1.5">
-                <BellOff size={14} className={cust.dnd?.enabled ? 'text-red-500' : 'text-gray-400'} />
-                Do Not Disturb (DND)
-              </p>
-              <p className="text-xs text-gray-400 mt-0.5">
-                {cust.dnd?.enabled
-                  ? `Enabled since ${cust.dnd.since} · ${cust.dnd.reason}`
-                  : 'Promotional messages are allowed'}
-              </p>
-            </div>
-            <button
-              onClick={() => { setDndDraftReason(''); setDndModalOpen(true) }}
-              className={`shrink-0 relative w-10 h-5 rounded-full transition-colors duration-200 focus:outline-none focus:ring-2 focus:ring-offset-1 ${cust.dnd?.enabled ? 'bg-red-500 focus:ring-red-400' : 'bg-gray-200 focus:ring-brand-blue'}`}
-            >
-              <span className={`absolute top-0.5 left-0.5 w-4 h-4 bg-white rounded-full shadow transition-transform duration-200 ${cust.dnd?.enabled ? 'translate-x-5' : 'translate-x-0'}`} />
-            </button>
-          </div>
-        </Card>
-
         {/* Internal notes */}
         <Card>
           <CardHeader title="Internal Notes" subtitle="Only visible to staff" />
@@ -1307,48 +1280,6 @@ function ProfileTab({ customer: initCustomer, notes, setNotes, onSendMessage }) 
           </div>
         </Card>
       </div>
-      {dndModalOpen && (
-        <Modal
-          isOpen
-          title={cust.dnd?.enabled ? 'Disable DND' : 'Enable DND'}
-          onClose={() => setDndModalOpen(false)}
-        >
-          <div className="space-y-4">
-            {cust.dnd?.enabled ? (
-              <p className="text-sm text-gray-600">This will re-enable promotional messages for <span className="font-medium">{cust.name}</span>.</p>
-            ) : (
-              <p className="text-sm text-gray-600">Promotional messages will be blocked for <span className="font-medium">{cust.name}</span>. Transactional messages (invoices, OTPs, service updates) will still be allowed.</p>
-            )}
-            <FormField label="Reason" required>
-              <Input
-                placeholder="Reason for DND change (required)"
-                value={dndDraftReason}
-                onChange={e => setDndDraftReason(e.target.value)}
-              />
-            </FormField>
-            <div className="flex justify-end gap-2 pt-1">
-              <Button variant="secondary" size="sm" onClick={() => setDndModalOpen(false)}>Cancel</Button>
-              <Button
-                size="sm"
-                variant={cust.dnd?.enabled ? 'secondary' : 'danger'}
-                disabled={!dndDraftReason.trim()}
-                onClick={() => {
-                  const enabling = !cust.dnd?.enabled
-                  const today = new Date().toISOString().slice(0, 10)
-                  const newDnd = { enabled: enabling, since: today, reason: dndDraftReason.trim(), updatedBy: 'Admin User' }
-                  updateCustomer(cust.id, { dnd: newDnd })
-                  setCust(c => ({ ...c, dnd: newDnd }))
-                  logAudit({ module: 'Customers', action: 'Edit', details: `DND ${enabling ? 'enabled' : 'disabled'} for ${cust.id} — ${dndDraftReason.trim()}`, customerId: cust.id })
-                  setDndModalOpen(false)
-                  showProfileToast(`DND ${enabling ? 'enabled' : 'disabled'} for ${cust.name}.`)
-                }}
-              >
-                {cust.dnd?.enabled ? 'Disable DND' : 'Enable DND'}
-              </Button>
-            </div>
-          </div>
-        </Modal>
-      )}
       <DocumentViewModal doc={viewDoc} onClose={() => setViewDoc(null)} />
 
       {assignModalOpen && (
@@ -5026,6 +4957,8 @@ export default function CustomerDetail() {
   const [disconnectModalOpen, setDisconnectModalOpen] = useState(false)
   const [msgModalOpen, setMsgModalOpen] = useState(false)
   const [msgToast, setMsgToast] = useState(null)
+  const [dndModalOpen, setDndModalOpen] = useState(false)
+  const [dndDraftReason, setDndDraftReason] = useState('')
   const [activationModalOpen, setActivationModalOpen] = useState(false)
   const [activationError, setActivationError] = useState(null)
   const [activationSuccessData, setActivationSuccessData] = useState(null)
@@ -5370,11 +5303,23 @@ export default function CustomerDetail() {
               <div className="flex flex-wrap items-center gap-2 mb-1">
                 <h1 className="text-xl font-bold text-gray-900">{customer.name}</h1>
                 <Badge variant={statusCfg.variant} dot>{statusCfg.label}</Badge>
-                {customer.dnd?.enabled && (
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold bg-red-100 text-red-700 border border-red-200">
-                    <BellOff size={10} />DND
+                <button
+                  onClick={() => { setDndDraftReason(''); setDndModalOpen(true) }}
+                  title={customer.dnd?.enabled
+                    ? `Enabled since ${customer.dnd.since} · ${customer.dnd.reason}`
+                    : 'Promotional messages are allowed'}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold border transition-colors ${
+                    customer.dnd?.enabled
+                      ? 'bg-red-100 text-red-700 border-red-200 hover:bg-red-200'
+                      : 'bg-gray-100 text-gray-500 border-gray-200 hover:bg-gray-200'
+                  }`}
+                >
+                  <BellOff size={11} />
+                  <span>{customer.dnd?.enabled ? 'DND On' : 'DND Off'}</span>
+                  <span className={`relative w-7 h-3.5 rounded-full transition-colors ${customer.dnd?.enabled ? 'bg-red-400' : 'bg-gray-300'}`}>
+                    <span className={`absolute top-0.5 left-0.5 w-2.5 h-2.5 bg-white rounded-full shadow transition-transform duration-150 ${customer.dnd?.enabled ? 'translate-x-3.5' : 'translate-x-0'}`} />
                   </span>
-                )}
+                </button>
                 {customer.billingType && customer.billingType !== 'Prepaid' && (
                   <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold border ${
                     customer.billingType === 'Postpaid'
@@ -5692,6 +5637,48 @@ export default function CustomerDetail() {
         onClose={() => setActivationSuccessData(null)}
         data={activationSuccessData}
       />
+      {dndModalOpen && (
+        <Modal
+          isOpen
+          title={customer.dnd?.enabled ? 'Disable DND' : 'Enable DND'}
+          onClose={() => setDndModalOpen(false)}
+        >
+          <div className="space-y-4">
+            {customer.dnd?.enabled ? (
+              <p className="text-sm text-gray-600">This will re-enable promotional messages for <span className="font-medium">{customer.name}</span>.</p>
+            ) : (
+              <p className="text-sm text-gray-600">Promotional messages will be blocked for <span className="font-medium">{customer.name}</span>. Transactional messages (invoices, OTPs, service updates) will still be allowed.</p>
+            )}
+            <FormField label="Reason" required>
+              <Input
+                placeholder="Reason for DND change (required)"
+                value={dndDraftReason}
+                onChange={e => setDndDraftReason(e.target.value)}
+              />
+            </FormField>
+            <div className="flex justify-end gap-2 pt-1">
+              <Button variant="secondary" size="sm" onClick={() => setDndModalOpen(false)}>Cancel</Button>
+              <Button
+                size="sm"
+                variant={customer.dnd?.enabled ? 'secondary' : 'danger'}
+                disabled={!dndDraftReason.trim()}
+                onClick={() => {
+                  const enabling = !customer.dnd?.enabled
+                  const today = new Date().toISOString().slice(0, 10)
+                  const newDnd = { enabled: enabling, since: today, reason: dndDraftReason.trim(), updatedBy: 'Admin User' }
+                  updateCustomer(customer.id, { dnd: newDnd })
+                  logAudit({ module: 'Customers', action: 'Edit', details: `DND ${enabling ? 'enabled' : 'disabled'} for ${customer.id} — ${dndDraftReason.trim()}`, customerId: customer.id })
+                  setDndModalOpen(false)
+                  setMsgToast(`DND ${enabling ? 'enabled' : 'disabled'} for ${customer.name}.`)
+                  setTimeout(() => setMsgToast(null), 3500)
+                }}
+              >
+                {customer.dnd?.enabled ? 'Disable DND' : 'Enable DND'}
+              </Button>
+            </div>
+          </div>
+        </Modal>
+      )}
     </div>
   )
 }
