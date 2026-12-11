@@ -7,7 +7,7 @@ import {
   Fingerprint, Send, AlertTriangle, Layers,
   CheckCircle, Loader2, Lock, Upload, FileText, BarChart2,
   Bell, ClipboardList, LayoutGrid, List, Eye, ChevronDown, Trophy,
-  Download, Filter, MoreVertical,
+  Download, Filter, MoreVertical, Link2, Code2, ExternalLink, Globe,
 } from 'lucide-react'
 import * as XLSX from 'xlsx'
 import { getFormModules, subscribeFormModules } from '../data/customFormStore'
@@ -1658,6 +1658,13 @@ export default function Sales() {
   const [tableSort, setTableSort]                 = useState({ by: 'createdAt', dir: 'desc' })
   const [tablePage, setTablePage]                 = useState(1)
   const [showExportMenu, setShowExportMenu]     = useState(false)
+  const [websiteFormOpen, setWebsiteFormOpen]   = useState(false)
+  const [wfCopied, setWfCopied]                 = useState(false)
+  const [wfEmbedOpen, setWfEmbedOpen]           = useState(false)
+  const [wfLeadsMonth, setWfLeadsMonth]         = useState(() => {
+    const m = new Date().toISOString().slice(0, 7)
+    return getLeads().filter(l => l.source === 'Website' && (l.createdAt ?? '').startsWith(m)).length
+  })
   const [exportToast, setExportToast]           = useState('')
   const [wonBlockedNotice, setWonBlockedNotice] = useState('')
   const [stageGateToast, setStageGateToast]     = useState(null)
@@ -1678,6 +1685,10 @@ export default function Sales() {
 
   useEffect(() => subscribeFormModules(setFormModules), [])
   useEffect(() => subscribeLeads(setLeads), [])
+  useEffect(() => subscribeLeads(all => {
+    const m = new Date().toISOString().slice(0, 7)
+    setWfLeadsMonth(all.filter(l => l.source === 'Website' && (l.createdAt ?? '').startsWith(m)).length)
+  }), [])
   useEffect(() => subscribePipelines(setPlStore), [])
   useEffect(() => subscribeCustomerTypes(setCustomerTypes), [])
   useEffect(() => subscribeSalesPermission(setSalesPerm), [])
@@ -2173,6 +2184,17 @@ export default function Sales() {
                 </div>
               )}
             </div>
+
+            {/* Website Form */}
+            <Button variant="secondary" size="sm" icon={<Globe size={14} />}
+              onClick={() => setWebsiteFormOpen(true)} className="shrink-0">
+              Website Form
+              {wfLeadsMonth > 0 && (
+                <span className="ml-1 inline-flex items-center justify-center min-w-[16px] h-4 px-1 bg-sky-100 text-sky-700 text-[9px] font-bold rounded-full">
+                  {wfLeadsMonth}
+                </span>
+              )}
+            </Button>
 
             {/* Add Lead */}
             <Button size="sm" icon={<Plus size={14} />} onClick={() => navigate('/sales/leads/new')} className="shrink-0">
@@ -2819,6 +2841,68 @@ export default function Sales() {
           </div>
         )
       })()}
+
+      {/* Website Form modal */}
+      {websiteFormOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4" onClick={() => { setWebsiteFormOpen(false); setWfEmbedOpen(false) }}>
+          <div className="absolute inset-0 bg-black/40" />
+          <div className="relative bg-white rounded-2xl shadow-2xl w-full max-w-md p-6 space-y-4" onClick={e => e.stopPropagation()}>
+            <div className="flex items-center justify-between">
+              <div>
+                <h2 className="text-base font-bold text-gray-900 flex items-center gap-2">
+                  <Globe size={16} className="text-sky-600" /> Website Lead Form
+                </h2>
+                <p className="text-xs text-gray-500 mt-0.5">Share your connection request form with website visitors</p>
+              </div>
+              <button onClick={() => { setWebsiteFormOpen(false); setWfEmbedOpen(false) }} className="w-7 h-7 flex items-center justify-center rounded-lg text-gray-400 hover:bg-gray-100 transition-colors">
+                <span className="text-lg leading-none">&times;</span>
+              </button>
+            </div>
+
+            {wfLeadsMonth > 0 && (
+              <div className="flex items-center gap-2 px-3 py-2.5 bg-sky-50 border border-sky-200 rounded-xl text-xs text-sky-800">
+                <Globe size={12} className="shrink-0" />
+                <span><strong>{wfLeadsMonth}</strong> lead{wfLeadsMonth !== 1 ? 's' : ''} from website form this month</span>
+              </div>
+            )}
+
+            <div className="flex gap-2">
+              <button
+                onClick={() => { navigator.clipboard.writeText(window.location.origin + '/forms/installationRequest'); setWfCopied(true); setTimeout(() => setWfCopied(false), 2000) }}
+                className={`flex-1 inline-flex items-center justify-center gap-2 px-3 py-2.5 text-sm font-medium rounded-xl border transition-colors ${wfCopied ? 'bg-green-50 text-green-700 border-green-300' : 'bg-white text-gray-700 border-gray-200 hover:bg-gray-50'}`}
+              >
+                <Link2 size={14} /> {wfCopied ? 'Copied!' : 'Copy Link'}
+              </button>
+              <button
+                onClick={() => window.open('/forms/installationRequest', '_blank')}
+                className="flex-1 inline-flex items-center justify-center gap-2 px-3 py-2.5 text-sm font-medium rounded-xl border border-gray-200 bg-white text-gray-700 hover:bg-gray-50 transition-colors"
+              >
+                <ExternalLink size={14} /> Preview Form
+              </button>
+            </div>
+
+            <button
+              onClick={() => setWfEmbedOpen(o => !o)}
+              className="w-full inline-flex items-center justify-center gap-2 px-3 py-2.5 text-sm font-medium rounded-xl border border-gray-200 bg-white text-gray-700 hover:bg-gray-50 transition-colors"
+            >
+              <Code2 size={14} /> {wfEmbedOpen ? 'Hide' : 'Show'} Embed Code
+            </button>
+
+            {wfEmbedOpen && (
+              <div className="bg-gray-900 rounded-xl p-3 overflow-x-auto">
+                <pre className="text-xs text-green-400 whitespace-pre-wrap font-mono leading-relaxed">{`<iframe
+  src="${typeof window !== 'undefined' ? window.location.origin : ''}/forms/installationRequest"
+  width="100%"
+  height="700"
+  frameborder="0"
+  style="border:none;border-radius:12px;"
+  title="New Connection Request"
+></iframe>`}</pre>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
 
     </div>
   )

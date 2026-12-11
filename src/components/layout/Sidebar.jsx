@@ -155,7 +155,7 @@ const NAV_ITEMS = [
       { label: 'Notification Settings', icon: Bell,         to: '/notification-settings' },
       { label: 'Message Templates',    icon: FileText,     to: '/settings/message-templates' },
       { label: 'Automation Rules',          icon: Zap,           to: '/automation-rules' },
-      { label: 'Form Templates',            icon: ClipboardList, to: '/form-templates' },
+      { label: 'Document Templates',         icon: ClipboardList, to: '/settings/document-templates' },
       { label: 'Broadcast History',         icon: BarChart2,    to: '/broadcasts' },
       { label: 'Message Log',               icon: MessageSquare, to: '/messages' },
       { label: 'Targets & Incentives',       icon: Target,        to: '/settings/sales-targets' },

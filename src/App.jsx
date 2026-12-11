@@ -138,7 +138,8 @@ import MessageLog from './pages/MessageLog'
 import AutomationRules from './pages/AutomationRules'
 import Tasks from './pages/Tasks'
 import TaskDetail from './pages/TaskDetail'
-import FormTemplates from './pages/FormTemplates'
+import DocumentTemplates from './pages/DocumentTemplates'
+import DocumentTemplateEditor from './pages/DocumentTemplateEditor'
 import SalesTargetsSettings from './pages/SalesTargetsSettings'
 import FormSubmit from './pages/FormSubmit'
 import UserManagement from './pages/UserManagement'
@@ -343,7 +344,9 @@ export default function App() {
           <Route path="/broadcasts" element={<BroadcastHistory />} />
           <Route path="/messages" element={<MessageLog />} />
           <Route path="/automation-rules" element={<AutomationRules />} />
-          <Route path="/form-templates" element={<FormTemplates />} />
+          <Route path="/form-templates" element={<Navigate to="/settings/document-templates" replace />} />
+          <Route path="/settings/document-templates" element={<DocumentTemplates />} />
+          <Route path="/settings/document-templates/:id" element={<DocumentTemplateEditor />} />
           <Route path="/settings/sales-targets" element={<SalesTargetsSettings />} />
           <Route path="/notifications" element={<Navigate to="/settings?section=general" replace />} />
           <Route path="/resellers" element={<Resellers />} />
