@@ -140,6 +140,7 @@ import Tasks from './pages/Tasks'
 import TaskDetail from './pages/TaskDetail'
 import DocumentTemplates from './pages/DocumentTemplates'
 import DocumentTemplateEditor from './pages/DocumentTemplateEditor'
+import CafPDF from './pages/CafPDF'
 import SalesTargetsSettings from './pages/SalesTargetsSettings'
 import FormSubmit from './pages/FormSubmit'
 import UserManagement from './pages/UserManagement'
@@ -178,6 +179,7 @@ export default function App() {
           <Route path="/customers/:id/:tab" element={<CustomerDetail />} />
           <Route path="/customers/:customerId/finance/payments/add" element={<AddPayment />} />
           <Route path="/customers/:id/:tab/:subTab" element={<CustomerDetail />} />
+          <Route path="/customers/:id/caf" element={<CafPDF />} />
           <Route path="/sales" element={<Sales />} />
           <Route path="/sales/today" element={<SalesToday />} />
           <Route path="/sales/followups" element={<SalesFollowups />} />

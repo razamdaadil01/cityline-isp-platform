@@ -218,6 +218,11 @@ function notify() { _listeners.forEach(fn => fn([..._templates])) }
 export function getDocTemplates() { return [..._templates] }
 export function getDocTemplate(id) { return _templates.find(t => t.id === id) ?? null }
 export function getDocTemplatesByType(docType) { return _templates.filter(t => t.docType === docType) }
+export function getDefaultDocTemplate(docType, entityId) {
+  return _templates.find(t => t.docType === docType && t.entityId === entityId && t.isDefault)
+    ?? _templates.find(t => t.docType === docType && t.isDefault)
+    ?? null
+}
 
 export function subscribeDocTemplates(fn) {
   _listeners.push(fn)
