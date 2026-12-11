@@ -1,13 +1,15 @@
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useRef, useCallback } from 'react'
 import { useParams, useSearchParams, useNavigate } from 'react-router-dom'
 import {
   ArrowLeft, ChevronDown, ChevronUp, Plus, Trash2, Check, Building2,
   Type, Table2, Calculator, User, Pen, Minus, AlignCenter,
-  AlignLeft, AlignRight, Bold, ChevronRight,
+  AlignLeft, AlignRight, Bold, ChevronRight, Star, AlertCircle,
 } from 'lucide-react'
 import {
-  getDocTemplate, saveDocTemplate, makeNewBlock,
+  getDocTemplate, saveDocTemplate, makeNewBlock, makeNewTemplate,
+  setDefaultDocTemplate, DOC_VARIABLES, SAMPLE_VALUES,
 } from '../data/documentTemplatesStore'
+import { logAudit } from '../data/auditLogStore'
 import { getActiveCompanyEntities } from '../data/companyEntities'
 
 const DOC_TYPES = [
@@ -27,27 +29,102 @@ const BLOCK_PALETTE = [
 ]
 
 const BLOCK_LABELS = {
-  text: 'Text',
-  kyc: 'KYC Details',
-  table: 'Line Items Table',
-  totals: 'Totals',
-  signature: 'Signature',
-  divider: 'Divider',
-  spacer: 'Spacer',
+  text: 'Text', kyc: 'KYC Details', table: 'Line Items Table',
+  totals: 'Totals', signature: 'Signature', divider: 'Divider', spacer: 'Spacer',
 }
 
 const KYC_FIELDS = [
-  { key: 'name',             label: 'Customer Name' },
-  { key: 'address',          label: 'Address' },
-  { key: 'phone',            label: 'Phone' },
-  { key: 'email',            label: 'Email' },
-  { key: 'planName',         label: 'Plan Name' },
-  { key: 'installationDate', label: 'Installation Date' },
-  { key: 'connectionType',   label: 'Connection Type' },
+  { key: 'name', label: 'Customer Name' }, { key: 'address', label: 'Address' },
+  { key: 'phone', label: 'Phone' }, { key: 'email', label: 'Email' },
+  { key: 'planName', label: 'Plan Name' }, { key: 'installationDate', label: 'Installation Date' },
+  { key: 'connectionType', label: 'Connection Type' },
 ]
 
-const A4_W = 794
-const A4_H = 1123
+const PAGE_SIZES = { A4: { w: 794, h: 1123 }, Letter: { w: 816, h: 1056 } }
+const MM_TO_PX = 3.78 // 1mm ≈ 3.78px at 96dpi
+
+function getPageDims(page) {
+  const base = PAGE_SIZES[page?.size] ?? PAGE_SIZES.A4
+  return page?.orientation === 'landscape' ? { w: base.h, h: base.w } : base
+}
+
+// ── Variable substitution for preview ──────────────────────────────────────
+
+function renderWithVars(text) {
+  if (!text) return ''
+  return text.replace(/\{\{([^}]+)\}\}/g, (_, key) => {
+    const val = SAMPLE_VALUES[key.trim()]
+    return val !== undefined ? val : `«${key.trim()}»`
+  })
+}
+
+// Render text with unknown vars highlighted red
+function TextWithVars({ text, style }) {
+  if (!text) return <span style={{ color: '#d1d5db', fontStyle: 'italic', ...style }}>Empty text</span>
+  const parts = []
+  let last = 0
+  const re = /\{\{([^}]+)\}\}/g
+  let m
+  while ((m = re.exec(text)) !== null) {
+    if (m.index > last) parts.push({ t: text.slice(last, m.index), ok: true })
+    const key = m[1].trim()
+    const val = SAMPLE_VALUES[key]
+    parts.push({ t: val !== undefined ? val : `{{${key}}}`, ok: val !== undefined })
+    last = m.index + m[0].length
+  }
+  if (last < text.length) parts.push({ t: text.slice(last), ok: true })
+  return (
+    <span style={style}>
+      {parts.map((p, i) => (
+        <span key={i} style={p.ok ? undefined : { color: '#ef4444', background: '#fee2e2', borderRadius: 2, padding: '0 2px' }}>{p.t}</span>
+      ))}
+    </span>
+  )
+}
+
+// ── Insert Variable helper ──────────────────────────────────────────────────
+
+function VarInsert({ docType, onInsert }) {
+  const groups = DOC_VARIABLES[docType] ?? []
+  const [open, setOpen] = useState(false)
+
+  if (!groups.length) return null
+
+  return (
+    <div className="relative inline-block">
+      <button
+        type="button"
+        onClick={() => setOpen(o => !o)}
+        className="inline-flex items-center gap-1 px-2 py-1 text-[10px] font-medium text-blue-700 bg-blue-50 border border-blue-200 rounded hover:bg-blue-100 transition-colors"
+      >
+        {'{ }'} Insert Variable <ChevronDown size={9} />
+      </button>
+      {open && (
+        <div
+          className="absolute z-50 left-0 top-full mt-1 w-56 bg-white border border-gray-200 rounded-xl shadow-lg overflow-hidden"
+          onMouseLeave={() => setOpen(false)}
+        >
+          {groups.map(g => (
+            <div key={g.group}>
+              <div className="px-3 py-1.5 text-[10px] font-semibold text-gray-400 uppercase tracking-wide bg-gray-50 border-b border-gray-100">{g.label}</div>
+              {g.vars.map(v => (
+                <button
+                  key={v.key}
+                  type="button"
+                  onClick={() => { onInsert(`{{${g.group}.${v.key}}}`); setOpen(false) }}
+                  className="w-full text-left px-3 py-1.5 text-xs text-gray-700 hover:bg-blue-50 hover:text-blue-700 transition-colors"
+                >
+                  <span className="font-mono text-[10px] text-gray-400 mr-1">{`{{${g.group}.${v.key}}}`}</span>
+                  {v.label}
+                </button>
+              ))}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
 
 // ── Preview components ──────────────────────────────────────────────────────
 
@@ -55,51 +132,39 @@ function HeaderPreview({ header, entity }) {
   const hasContent = header.showEntityName || header.showAddress || header.showGstin
   if (!hasContent && !header.showLogo) return null
 
-  if (header.layout === 'center') {
-    return (
-      <div style={{ textAlign: 'center', marginBottom: 16, paddingBottom: 12, borderBottom: '2px solid #1d4ed8' }}>
-        {header.showLogo && (
-          <div style={{ width: 48, height: 48, background: '#dbeafe', borderRadius: 8, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontSize: 9, color: '#1d4ed8', fontWeight: 700, marginBottom: 8 }}>
-            LOGO
-          </div>
-        )}
-        {header.showEntityName && <p style={{ fontWeight: 700, fontSize: 14, margin: '2px 0' }}>{entity?.name ?? 'Company Name'}</p>}
-        {header.showAddress && <p style={{ fontSize: 10, color: '#6b7280', margin: '2px 0' }}>{entity?.address ?? ''}</p>}
-        {header.showGstin && entity?.gstin && <p style={{ fontSize: 10, color: '#6b7280', margin: '2px 0' }}>GSTIN: {entity.gstin}</p>}
-      </div>
-    )
-  }
+  const info = (
+    <>
+      {header.showEntityName && <p style={{ fontWeight: 700, fontSize: 14, margin: '2px 0' }}>{entity?.name ?? 'Company Name'}</p>}
+      {header.showAddress && <p style={{ fontSize: 10, color: '#6b7280', margin: '2px 0' }}>{entity?.address ?? ''}</p>}
+      {header.showGstin && entity?.gstin && <p style={{ fontSize: 10, color: '#6b7280', margin: '2px 0' }}>GSTIN: {entity.gstin}</p>}
+      {header.rightText && <p style={{ fontSize: 10, color: '#374151', margin: '4px 0 0' }}><TextWithVars text={header.rightText} /></p>}
+    </>
+  )
 
-  if (header.layout === 'left') {
-    return (
-      <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12, marginBottom: 16, paddingBottom: 12, borderBottom: '2px solid #1d4ed8' }}>
-        {header.showLogo && (
-          <div style={{ width: 48, height: 48, background: '#dbeafe', borderRadius: 8, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 9, color: '#1d4ed8', fontWeight: 700, flexShrink: 0 }}>
-            LOGO
-          </div>
-        )}
-        <div>
-          {header.showEntityName && <p style={{ fontWeight: 700, fontSize: 14, margin: '2px 0' }}>{entity?.name ?? 'Company Name'}</p>}
-          {header.showAddress && <p style={{ fontSize: 10, color: '#6b7280', margin: '2px 0' }}>{entity?.address ?? ''}</p>}
-          {header.showGstin && entity?.gstin && <p style={{ fontSize: 10, color: '#6b7280', margin: '2px 0' }}>GSTIN: {entity.gstin}</p>}
-        </div>
-      </div>
-    )
-  }
+  const logo = header.showLogo ? (
+    <div style={{ width: 48, height: 48, background: '#dbeafe', borderRadius: 8, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 9, color: '#1d4ed8', fontWeight: 700, flexShrink: 0 }}>LOGO</div>
+  ) : null
 
-  // right layout (default)
+  const base = { marginBottom: 16, paddingBottom: 12, borderBottom: '2px solid #1d4ed8' }
+
+  if (header.layout === 'center') return (
+    <div style={{ ...base, textAlign: 'center' }}>
+      {logo && <div style={{ display: 'inline-flex', marginBottom: 8 }}>{logo}</div>}
+      {info}
+    </div>
+  )
+
+  if (header.layout === 'left') return (
+    <div style={{ ...base, display: 'flex', alignItems: 'flex-start', gap: 12 }}>
+      {logo}
+      <div>{info}</div>
+    </div>
+  )
+
   return (
-    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 16, paddingBottom: 12, borderBottom: '2px solid #1d4ed8' }}>
-      {header.showLogo && (
-        <div style={{ width: 48, height: 48, background: '#dbeafe', borderRadius: 8, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 9, color: '#1d4ed8', fontWeight: 700, flexShrink: 0 }}>
-          LOGO
-        </div>
-      )}
-      <div style={{ textAlign: 'right' }}>
-        {header.showEntityName && <p style={{ fontWeight: 700, fontSize: 14, margin: '2px 0' }}>{entity?.name ?? 'Company Name'}</p>}
-        {header.showAddress && <p style={{ fontSize: 10, color: '#6b7280', margin: '2px 0', maxWidth: 240 }}>{entity?.address ?? ''}</p>}
-        {header.showGstin && entity?.gstin && <p style={{ fontSize: 10, color: '#6b7280', margin: '2px 0' }}>GSTIN: {entity.gstin}</p>}
-      </div>
+    <div style={{ ...base, display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+      {logo}
+      <div style={{ textAlign: 'right' }}>{info}</div>
     </div>
   )
 }
@@ -122,7 +187,7 @@ function BlockPreview({ block, docType }) {
     const SIZE = { xs: 10, sm: 11, base: 13, lg: 16, xl: 20 }
     return (
       <p style={{ fontSize: SIZE[block.fontSize] ?? 13, fontWeight: block.bold ? 700 : 400, textAlign: block.align ?? 'left', marginBottom: 8, color: '#1f2937' }}>
-        {block.content || <span style={{ color: '#d1d5db', fontStyle: 'italic' }}>Empty text</span>}
+        <TextWithVars text={block.content} />
       </p>
     )
   }
@@ -134,18 +199,12 @@ function BlockPreview({ block, docType }) {
         <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 10 }}>
           <thead>
             <tr style={{ background: '#f3f4f6' }}>
-              {cols.map((c, i) => (
-                <th key={i} style={{ width: c.w, padding: '4px 6px', textAlign: 'left', border: '1px solid #e5e7eb', fontWeight: 600, color: '#374151' }}>{c.label}</th>
-              ))}
+              {cols.map((c, i) => <th key={i} style={{ width: c.w, padding: '4px 6px', textAlign: 'left', border: '1px solid #e5e7eb', fontWeight: 600, color: '#374151' }}>{c.label}</th>)}
             </tr>
           </thead>
           <tbody>
             {[1, 2].map(r => (
-              <tr key={r}>
-                {cols.map((_, i) => (
-                  <td key={i} style={{ padding: '3px 6px', border: '1px solid #e5e7eb', color: '#d1d5db' }}>—</td>
-                ))}
-              </tr>
+              <tr key={r}>{cols.map((_, i) => <td key={i} style={{ padding: '3px 6px', border: '1px solid #e5e7eb', color: '#d1d5db' }}>—</td>)}</tr>
             ))}
           </tbody>
         </table>
@@ -198,15 +257,11 @@ function BlockPreview({ block, docType }) {
     )
   }
 
-  if (block.type === 'divider') {
-    return <hr style={{ border: 'none', borderTop: '1px solid #e5e7eb', margin: '8px 0' }} />
-  }
-
+  if (block.type === 'divider') return <hr style={{ border: 'none', borderTop: '1px solid #e5e7eb', margin: '8px 0' }} />
   if (block.type === 'spacer') {
     const H = { sm: 12, md: 24, lg: 48 }
     return <div style={{ height: H[block.height] ?? 24 }} />
   }
-
   return null
 }
 
@@ -214,52 +269,76 @@ function A4Preview({ tpl, entities }) {
   const wrapRef = useRef(null)
   const [scale, setScale] = useState(0.55)
   const entity = entities.find(e => e.id === tpl.entityId)
+  const page = tpl.page ?? {}
+  const { w: pageW, h: pageH } = getPageDims(page)
+  const margins = page.margins ?? { top: 15, bottom: 15, left: 15, right: 15 }
+  const padTop = Math.round((margins.top ?? 15) * MM_TO_PX)
+  const padBottom = Math.round((margins.bottom ?? 15) * MM_TO_PX)
+  const padLeft = Math.round((margins.left ?? 15) * MM_TO_PX)
+  const padRight = Math.round((margins.right ?? 15) * MM_TO_PX)
+  const hdrH = Math.round((page.headerHeight ?? 0) * MM_TO_PX)
+  const ftrH = Math.round((page.footerHeight ?? 0) * MM_TO_PX)
 
   useEffect(() => {
     if (!wrapRef.current) return
     const obs = new ResizeObserver(([entry]) => {
-      setScale(Math.min((entry.contentRect.width - 16) / A4_W, 1))
+      setScale(Math.min((entry.contentRect.width - 16) / pageW, 1))
     })
     obs.observe(wrapRef.current)
     return () => obs.disconnect()
-  }, [])
+  }, [pageW])
 
-  const visH = Math.round(A4_H * scale + 16)
+  const visH = Math.round(pageH * scale + 16)
+  const sizeLabel = `${page.size ?? 'A4'} ${page.orientation === 'landscape' ? '(Landscape)' : '(Portrait)'}`
 
   return (
     <div ref={wrapRef} className="sticky top-6">
-      <p className="text-xs text-gray-500 font-medium mb-2">Live Preview — A4</p>
-      <div
-        className="bg-gray-100 rounded-xl overflow-hidden"
-        style={{ height: visH, padding: 8 }}
-      >
+      <div className="flex items-center justify-between mb-2">
+        <p className="text-xs text-gray-500 font-medium">Live Preview</p>
+        <span className="text-[10px] text-gray-400">{sizeLabel}</span>
+      </div>
+      <div className="bg-gray-100 rounded-xl overflow-hidden" style={{ height: visH, padding: 8 }}>
         <div
           style={{
             transformOrigin: 'top left',
             transform: `scale(${scale})`,
-            width: A4_W,
-            height: A4_H,
+            width: pageW,
+            height: pageH,
             overflow: 'hidden',
             background: '#fff',
             fontFamily: 'Georgia, serif',
-            padding: '48px 56px',
             boxSizing: 'border-box',
             position: 'relative',
           }}
           className="shadow-md"
         >
-          <HeaderPreview header={tpl.header} entity={entity} />
+          {/* Header guide */}
+          {hdrH > 0 && (
+            <div style={{ position: 'absolute', top: 0, left: 0, right: 0, height: hdrH, borderBottom: '1px dashed #93c5fd', background: '#eff6ff22', pointerEvents: 'none', zIndex: 10 }}>
+              <span style={{ fontSize: 8, color: '#93c5fd', position: 'absolute', right: 4, top: 2 }}>header {page.headerHeight}mm</span>
+            </div>
+          )}
+          {/* Footer guide */}
+          {ftrH > 0 && (
+            <div style={{ position: 'absolute', bottom: 0, left: 0, right: 0, height: ftrH, borderTop: '1px dashed #93c5fd', background: '#eff6ff22', pointerEvents: 'none', zIndex: 10 }}>
+              <span style={{ fontSize: 8, color: '#93c5fd', position: 'absolute', right: 4, bottom: 2 }}>footer {page.footerHeight}mm</span>
+            </div>
+          )}
 
-          <div style={{ flex: 1 }}>
-            {tpl.blocks.map(block => (
-              <BlockPreview key={block.id} block={block} docType={tpl.docType} />
-            ))}
+          {/* Content area */}
+          <div style={{ position: 'absolute', top: padTop + hdrH, bottom: padBottom + ftrH, left: padLeft, right: padRight, overflow: 'hidden' }}>
+            <HeaderPreview header={tpl.header} entity={entity} />
+            <div>
+              {tpl.blocks.map(block => (
+                <BlockPreview key={block.id} block={block} docType={tpl.docType} />
+              ))}
+            </div>
           </div>
 
-          {/* Footer */}
+          {/* Footer bar */}
           {(tpl.footer.text || tpl.footer.showPageNumber) && (
-            <div style={{ position: 'absolute', bottom: 32, left: 56, right: 56, borderTop: '1px solid #e5e7eb', paddingTop: 8, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <span style={{ fontSize: 9, color: '#9ca3af' }}>{tpl.footer.text}</span>
+            <div style={{ position: 'absolute', bottom: padBottom + ftrH + 4, left: padLeft, right: padRight, borderTop: '1px solid #e5e7eb', paddingTop: 6, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <span style={{ fontSize: 9, color: '#9ca3af' }}><TextWithVars text={tpl.footer.text} /></span>
               {tpl.footer.showPageNumber && <span style={{ fontSize: 9, color: '#9ca3af' }}>Page 1 of 1</span>}
             </div>
           )}
@@ -271,12 +350,28 @@ function A4Preview({ tpl, entities }) {
 
 // ── Block settings panels ───────────────────────────────────────────────────
 
-function TextBlockSettings({ block, onChange }) {
+function TextBlockSettings({ block, onChange, docType }) {
+  const taRef = useRef(null)
+
+  function insertVar(v) {
+    const ta = taRef.current
+    if (!ta) { onChange({ content: (block.content ?? '') + v }); return }
+    const start = ta.selectionStart
+    const end = ta.selectionEnd
+    const cur = block.content ?? ''
+    onChange({ content: cur.slice(0, start) + v + cur.slice(end) })
+    requestAnimationFrame(() => { ta.focus(); ta.setSelectionRange(start + v.length, start + v.length) })
+  }
+
   return (
     <div className="p-3 space-y-3 border-t border-gray-100">
       <div>
-        <label className="block text-xs text-gray-500 mb-1">Content</label>
+        <div className="flex items-center justify-between mb-1">
+          <label className="text-xs text-gray-500">Content</label>
+          <VarInsert docType={docType} onInsert={insertVar} />
+        </div>
         <textarea
+          ref={taRef}
           value={block.content ?? ''}
           onChange={e => onChange({ content: e.target.value })}
           rows={3}
@@ -286,16 +381,9 @@ function TextBlockSettings({ block, onChange }) {
       <div className="flex items-center gap-3 flex-wrap">
         <div>
           <label className="block text-xs text-gray-500 mb-1">Size</label>
-          <select
-            value={block.fontSize ?? 'sm'}
-            onChange={e => onChange({ fontSize: e.target.value })}
-            className="text-xs border border-gray-200 rounded-lg px-2 py-1.5 focus:outline-none"
-          >
-            <option value="xs">XS</option>
-            <option value="sm">SM</option>
-            <option value="base">Base</option>
-            <option value="lg">LG</option>
-            <option value="xl">XL</option>
+          <select value={block.fontSize ?? 'sm'} onChange={e => onChange({ fontSize: e.target.value })} className="text-xs border border-gray-200 rounded-lg px-2 py-1.5 focus:outline-none">
+            <option value="xs">XS</option><option value="sm">SM</option>
+            <option value="base">Base</option><option value="lg">LG</option><option value="xl">XL</option>
           </select>
         </div>
         <div>
@@ -323,21 +411,14 @@ function TextBlockSettings({ block, onChange }) {
 
 function KycBlockSettings({ block, onChange }) {
   const fields = block.fields ?? []
-  function toggle(key) {
-    onChange({ fields: fields.includes(key) ? fields.filter(f => f !== key) : [...fields, key] })
-  }
+  function toggle(key) { onChange({ fields: fields.includes(key) ? fields.filter(f => f !== key) : [...fields, key] }) }
   return (
     <div className="p-3 border-t border-gray-100">
       <label className="block text-xs text-gray-500 mb-2">Fields to include</label>
       <div className="grid grid-cols-2 gap-1.5">
         {KYC_FIELDS.map(f => (
           <label key={f.key} className="flex items-center gap-2 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={fields.includes(f.key)}
-              onChange={() => toggle(f.key)}
-              className="rounded border-gray-300 text-brand-blue focus:ring-brand-blue/30"
-            />
+            <input type="checkbox" checked={fields.includes(f.key)} onChange={() => toggle(f.key)} className="rounded border-gray-300 text-brand-blue focus:ring-brand-blue/30" />
             <span className="text-xs text-gray-700">{f.label}</span>
           </label>
         ))}
@@ -350,13 +431,9 @@ function TableBlockSettings({ block, onChange }) {
   return (
     <div className="p-3 border-t border-gray-100">
       <label className="block text-xs text-gray-500 mb-1">Notes (shown below table)</label>
-      <textarea
-        value={block.notes ?? ''}
-        onChange={e => onChange({ notes: e.target.value })}
-        rows={2}
+      <textarea value={block.notes ?? ''} onChange={e => onChange({ notes: e.target.value })} rows={2}
         placeholder="e.g. All amounts in INR. Subject to revision."
-        className="w-full text-xs border border-gray-200 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-brand-blue/30 resize-none"
-      />
+        className="w-full text-xs border border-gray-200 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-brand-blue/30 resize-none" />
     </div>
   )
 }
@@ -380,12 +457,8 @@ function SignatureBlockSettings({ block, onChange }) {
   return (
     <div className="p-3 border-t border-gray-100">
       <label className="block text-xs text-gray-500 mb-1">Label</label>
-      <input
-        value={block.label ?? ''}
-        onChange={e => onChange({ label: e.target.value })}
-        placeholder="Signature"
-        className="w-full text-xs border border-gray-200 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-brand-blue/30"
-      />
+      <input value={block.label ?? ''} onChange={e => onChange({ label: e.target.value })} placeholder="Signature"
+        className="w-full text-xs border border-gray-200 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-brand-blue/30" />
     </div>
   )
 }
@@ -394,21 +467,15 @@ function SpacerBlockSettings({ block, onChange }) {
   return (
     <div className="p-3 border-t border-gray-100">
       <label className="block text-xs text-gray-500 mb-1">Height</label>
-      <select
-        value={block.height ?? 'md'}
-        onChange={e => onChange({ height: e.target.value })}
-        className="text-xs border border-gray-200 rounded-lg px-2 py-1.5 focus:outline-none"
-      >
-        <option value="sm">Small</option>
-        <option value="md">Medium</option>
-        <option value="lg">Large</option>
+      <select value={block.height ?? 'md'} onChange={e => onChange({ height: e.target.value })} className="text-xs border border-gray-200 rounded-lg px-2 py-1.5 focus:outline-none">
+        <option value="sm">Small</option><option value="md">Medium</option><option value="lg">Large</option>
       </select>
     </div>
   )
 }
 
-function BlockSettings({ block, onChange }) {
-  if (block.type === 'text')      return <TextBlockSettings block={block} onChange={onChange} />
+function BlockSettings({ block, onChange, docType }) {
+  if (block.type === 'text')      return <TextBlockSettings block={block} onChange={onChange} docType={docType} />
   if (block.type === 'kyc')       return <KycBlockSettings block={block} onChange={onChange} />
   if (block.type === 'table')     return <TableBlockSettings block={block} onChange={onChange} />
   if (block.type === 'totals')    return <TotalsBlockSettings block={block} onChange={onChange} />
@@ -417,12 +484,12 @@ function BlockSettings({ block, onChange }) {
   return null
 }
 
-// ── Block row in builder ────────────────────────────────────────────────────
+// ── Block row ───────────────────────────────────────────────────────────────
 
-function BlockRow({ block, index, total, expanded, onToggle, onMove, onRemove, onPatch }) {
+function BlockRow({ block, index, total, expanded, onToggle, onMove, onRemove, onPatch, docType }) {
   const PaletteItem = BLOCK_PALETTE.find(p => p.type === block.type)
   const Icon = PaletteItem?.icon ?? Type
-  const hasSettings = !['divider'].includes(block.type)
+  const hasSettings = block.type !== 'divider'
 
   return (
     <div className="bg-white border border-gray-200 rounded-xl overflow-hidden">
@@ -433,13 +500,9 @@ function BlockRow({ block, index, total, expanded, onToggle, onMove, onRemove, o
         <span className="flex-1 text-xs font-medium text-gray-700 truncate">{BLOCK_LABELS[block.type] ?? block.type}</span>
         <div className="flex items-center gap-0.5">
           <button onClick={() => onMove(index, -1)} disabled={index === 0} title="Move up"
-            className="w-6 h-6 flex items-center justify-center text-gray-400 rounded hover:bg-gray-100 disabled:opacity-30 transition-colors">
-            <ChevronUp size={12} />
-          </button>
+            className="w-6 h-6 flex items-center justify-center text-gray-400 rounded hover:bg-gray-100 disabled:opacity-30 transition-colors"><ChevronUp size={12} /></button>
           <button onClick={() => onMove(index, 1)} disabled={index === total - 1} title="Move down"
-            className="w-6 h-6 flex items-center justify-center text-gray-400 rounded hover:bg-gray-100 disabled:opacity-30 transition-colors">
-            <ChevronDown size={12} />
-          </button>
+            className="w-6 h-6 flex items-center justify-center text-gray-400 rounded hover:bg-gray-100 disabled:opacity-30 transition-colors"><ChevronDown size={12} /></button>
           {hasSettings && (
             <button onClick={onToggle}
               className={`w-6 h-6 flex items-center justify-center rounded transition-colors ${expanded ? 'bg-brand-blue text-white' : 'text-gray-400 hover:bg-gray-100'}`}>
@@ -447,13 +510,11 @@ function BlockRow({ block, index, total, expanded, onToggle, onMove, onRemove, o
             </button>
           )}
           <button onClick={() => onRemove(block.id)} title="Remove block"
-            className="w-6 h-6 flex items-center justify-center text-gray-400 rounded hover:bg-red-50 hover:text-red-600 transition-colors">
-            <Trash2 size={11} />
-          </button>
+            className="w-6 h-6 flex items-center justify-center text-gray-400 rounded hover:bg-red-50 hover:text-red-600 transition-colors"><Trash2 size={11} /></button>
         </div>
       </div>
       {expanded && hasSettings && (
-        <BlockSettings block={block} onChange={updates => onPatch(block.id, updates)} />
+        <BlockSettings block={block} onChange={updates => onPatch(block.id, updates)} docType={docType} />
       )}
     </div>
   )
@@ -471,26 +532,32 @@ export default function DocumentTemplateEditor() {
   const [tpl, setTpl] = useState(() => {
     if (isNew) {
       const type = searchParams.get('type') ?? 'invoice'
-      return {
-        id: null,
-        name: '',
-        docType: type,
-        entityId: entities[0]?.id ?? null,
-        description: '',
-        isDefault: false,
-        header: { showLogo: true, showEntityName: true, showAddress: true, showGstin: true, layout: 'right' },
-        footer: { text: '', showPageNumber: true },
-        blocks: [],
-      }
+      return makeNewTemplate(type, entities[0]?.id ?? null)
     }
     return getDocTemplate(id) ?? null
   })
 
+  const savedRef = useRef(tpl ? JSON.stringify(tpl) : null)
+  const isDirty = tpl ? JSON.stringify(tpl) !== savedRef.current : false
+
   const [expandedBlockId, setExpandedBlockId] = useState(null)
   const [saved, setSaved] = useState(false)
+  const [savedAsDefault, setSavedAsDefault] = useState(false)
   const [mobileTab, setMobileTab] = useState('builder')
+  const [pageOpen, setPageOpen] = useState(false)
   const [headerOpen, setHeaderOpen] = useState(true)
   const [footerOpen, setFooterOpen] = useState(false)
+
+  // Warn on tab/window close when dirty
+  useEffect(() => {
+    function onBeforeUnload(e) {
+      if (!isDirty) return
+      e.preventDefault()
+      e.returnValue = ''
+    }
+    window.addEventListener('beforeunload', onBeforeUnload)
+    return () => window.removeEventListener('beforeunload', onBeforeUnload)
+  }, [isDirty])
 
   if (!tpl) {
     return (
@@ -506,6 +573,8 @@ export default function DocumentTemplateEditor() {
   function patch(updates) { setTpl(t => ({ ...t, ...updates })) }
   function patchHeader(u) { setTpl(t => ({ ...t, header: { ...t.header, ...u } })) }
   function patchFooter(u) { setTpl(t => ({ ...t, footer: { ...t.footer, ...u } })) }
+  function patchPage(u) { setTpl(t => ({ ...t, page: { ...(t.page ?? {}), ...u } })) }
+  function patchMargins(u) { setTpl(t => ({ ...t, page: { ...(t.page ?? {}), margins: { ...(t.page?.margins ?? { top: 15, bottom: 15, left: 15, right: 15 }), ...u } } })) }
 
   function addBlock(type) {
     const b = makeNewBlock(type)
@@ -531,23 +600,73 @@ export default function DocumentTemplateEditor() {
     setTpl(t => ({ ...t, blocks: t.blocks.map(b => b.id === blockId ? { ...b, ...updates } : b) }))
   }
 
+  function handleBack() {
+    if (isDirty && !window.confirm('You have unsaved changes. Leave anyway?')) return
+    navigate('/settings/document-templates')
+  }
+
   function handleSave() {
     const result = saveDocTemplate(tpl)
+    savedRef.current = JSON.stringify(result)
     setSaved(true)
     setTimeout(() => setSaved(false), 2000)
     if (isNew) {
       navigate(`/settings/document-templates/${result.id}`, { replace: true })
       setTpl(result)
+    } else {
+      setTpl(result)
     }
+  }
+
+  function handleSaveAsDefault() {
+    const result = saveDocTemplate(tpl)
+    savedRef.current = JSON.stringify(result)
+    if (isNew) {
+      setTpl(result)
+      navigate(`/settings/document-templates/${result.id}`, { replace: true })
+    } else {
+      setTpl(result)
+    }
+    setDefaultDocTemplate(result.id)
+    logAudit({ module: 'DocumentTemplates', action: 'Edit', details: `Saved "${result.name}" as default ${result.docType} template` })
+    setSavedAsDefault(true)
+    setTimeout(() => setSavedAsDefault(false), 2000)
+  }
+
+  const page = tpl.page ?? {}
+  const margins = page.margins ?? { top: 15, bottom: 15, left: 15, right: 15 }
+
+  // Footer var insert
+  const footerInputRef = useRef(null)
+  function insertFooterVar(v) {
+    const inp = footerInputRef.current
+    if (!inp) { patchFooter({ text: (tpl.footer.text ?? '') + v }); return }
+    const start = inp.selectionStart
+    const end = inp.selectionEnd
+    const cur = tpl.footer.text ?? ''
+    patchFooter({ text: cur.slice(0, start) + v + cur.slice(end) })
+    requestAnimationFrame(() => { inp.focus(); inp.setSelectionRange(start + v.length, start + v.length) })
+  }
+
+  // Header rightText var insert
+  const headerRtRef = useRef(null)
+  function insertHeaderVar(v) {
+    const inp = headerRtRef.current
+    if (!inp) { patchHeader({ rightText: (tpl.header.rightText ?? '') + v }); return }
+    const start = inp.selectionStart
+    const end = inp.selectionEnd
+    const cur = tpl.header.rightText ?? ''
+    patchHeader({ rightText: cur.slice(0, start) + v + cur.slice(end) })
+    requestAnimationFrame(() => { inp.focus(); inp.setSelectionRange(start + v.length, start + v.length) })
   }
 
   return (
     <div className="p-6">
       {/* Page header */}
-      <div className="flex items-center justify-between gap-4 mb-5">
+      <div className="flex items-center justify-between gap-4 mb-5 flex-wrap">
         <div className="flex items-center gap-3 min-w-0">
           <button
-            onClick={() => navigate('/settings/document-templates')}
+            onClick={handleBack}
             className="w-8 h-8 flex items-center justify-center rounded-lg border border-gray-200 text-gray-500 hover:bg-gray-50 transition-colors shrink-0"
           >
             <ArrowLeft size={15} />
@@ -557,14 +676,30 @@ export default function DocumentTemplateEditor() {
             {!isNew && <p className="text-xs text-gray-500 mt-0.5 truncate">{tpl.name}</p>}
           </div>
         </div>
-        <button
-          onClick={handleSave}
-          className={`inline-flex items-center gap-1.5 px-3 py-2 text-sm font-medium rounded-lg transition-colors shrink-0 ${
-            saved ? 'bg-green-600 text-white' : 'bg-brand-blue text-white hover:bg-blue-700'
-          }`}
-        >
-          {saved ? <><Check size={14} /> Saved</> : 'Save Template'}
-        </button>
+        <div className="flex items-center gap-2 flex-wrap">
+          {isDirty && (
+            <span className="inline-flex items-center gap-1 px-2 py-1 text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg">
+              <AlertCircle size={11} /> Unsaved changes
+            </span>
+          )}
+          <button
+            onClick={handleSaveAsDefault}
+            className={`inline-flex items-center gap-1.5 px-3 py-2 text-sm font-medium rounded-lg transition-colors shrink-0 border ${
+              savedAsDefault ? 'bg-green-50 text-green-700 border-green-200' : 'bg-white text-gray-700 border-gray-200 hover:bg-gray-50'
+            }`}
+          >
+            <Star size={13} className={savedAsDefault ? 'fill-green-600 text-green-600' : ''} />
+            {savedAsDefault ? 'Saved as Default' : 'Save as Default'}
+          </button>
+          <button
+            onClick={handleSave}
+            className={`inline-flex items-center gap-1.5 px-3 py-2 text-sm font-medium rounded-lg transition-colors shrink-0 ${
+              saved ? 'bg-green-600 text-white' : 'bg-brand-blue text-white hover:bg-blue-700'
+            }`}
+          >
+            {saved ? <><Check size={14} /> Saved</> : 'Save Template'}
+          </button>
+        </div>
       </div>
 
       {/* Mobile Builder / Preview toggle */}
@@ -587,22 +722,14 @@ export default function DocumentTemplateEditor() {
           <div className="bg-white border border-gray-200 rounded-xl p-4 space-y-3">
             <div>
               <label className="block text-xs font-medium text-gray-600 mb-1">Template Name</label>
-              <input
-                value={tpl.name}
-                onChange={e => patch({ name: e.target.value })}
-                placeholder="e.g. Standard Invoice"
-                className="w-full text-sm border border-gray-200 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-brand-blue/30"
-              />
+              <input value={tpl.name} onChange={e => patch({ name: e.target.value })} placeholder="e.g. Standard Invoice"
+                className="w-full text-sm border border-gray-200 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-brand-blue/30" />
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="block text-xs font-medium text-gray-600 mb-1">Document Type</label>
-                <select
-                  value={tpl.docType}
-                  onChange={e => patch({ docType: e.target.value })}
-                  disabled={!isNew}
-                  className="w-full text-sm border border-gray-200 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-brand-blue/30 disabled:bg-gray-50 disabled:text-gray-500"
-                >
+                <select value={tpl.docType} onChange={e => patch({ docType: e.target.value })} disabled={!isNew}
+                  className="w-full text-sm border border-gray-200 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-brand-blue/30 disabled:bg-gray-50 disabled:text-gray-500">
                   {DOC_TYPES.map(d => <option key={d.key} value={d.key}>{d.label}</option>)}
                 </select>
               </div>
@@ -610,11 +737,8 @@ export default function DocumentTemplateEditor() {
                 <label className="block text-xs font-medium text-gray-600 mb-1">
                   <span className="inline-flex items-center gap-1"><Building2 size={11} /> Entity</span>
                 </label>
-                <select
-                  value={tpl.entityId ?? ''}
-                  onChange={e => patch({ entityId: e.target.value ? Number(e.target.value) : null })}
-                  className="w-full text-sm border border-gray-200 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-brand-blue/30"
-                >
+                <select value={tpl.entityId ?? ''} onChange={e => patch({ entityId: e.target.value ? Number(e.target.value) : null })}
+                  className="w-full text-sm border border-gray-200 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-brand-blue/30">
                   <option value="">All Entities</option>
                   {entities.map(e => <option key={e.id} value={e.id}>{e.name}</option>)}
                 </select>
@@ -622,40 +746,87 @@ export default function DocumentTemplateEditor() {
             </div>
             <div>
               <label className="block text-xs font-medium text-gray-600 mb-1">Description (optional)</label>
-              <input
-                value={tpl.description ?? ''}
-                onChange={e => patch({ description: e.target.value })}
-                placeholder="Short description of this template"
-                className="w-full text-sm border border-gray-200 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-brand-blue/30"
-              />
+              <input value={tpl.description ?? ''} onChange={e => patch({ description: e.target.value })} placeholder="Short description of this template"
+                className="w-full text-sm border border-gray-200 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-brand-blue/30" />
             </div>
+          </div>
+
+          {/* Page Setup */}
+          <div className="bg-white border border-gray-200 rounded-xl overflow-hidden">
+            <button onClick={() => setPageOpen(o => !o)}
+              className="w-full flex items-center justify-between px-4 py-3 text-sm font-semibold text-gray-800 hover:bg-gray-50 transition-colors">
+              Page Setup
+              <ChevronDown size={14} className={`text-gray-400 transition-transform ${pageOpen ? 'rotate-180' : ''}`} />
+            </button>
+            {pageOpen && (
+              <div className="px-4 pb-4 space-y-3 border-t border-gray-100 pt-3">
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs text-gray-500 mb-1">Size</label>
+                    <select value={page.size ?? 'A4'} onChange={e => patchPage({ size: e.target.value })}
+                      className="w-full text-xs border border-gray-200 rounded-lg px-2 py-1.5 focus:outline-none">
+                      <option value="A4">A4</option><option value="Letter">Letter</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs text-gray-500 mb-1">Orientation</label>
+                    <div className="flex gap-2">
+                      {['portrait', 'landscape'].map(o => (
+                        <button key={o} onClick={() => patchPage({ orientation: o })}
+                          className={`flex-1 py-1.5 text-xs font-medium rounded-lg border transition-colors capitalize ${(page.orientation ?? 'portrait') === o ? 'bg-brand-blue text-white border-brand-blue' : 'border-gray-200 text-gray-600 hover:bg-gray-50'}`}>
+                          {o}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-xs text-gray-500 mb-1">Margins (mm)</label>
+                  <div className="grid grid-cols-4 gap-2">
+                    {[['top', 'Top'], ['bottom', 'Bottom'], ['left', 'Left'], ['right', 'Right']].map(([k, lbl]) => (
+                      <div key={k}>
+                        <label className="block text-[10px] text-gray-400 mb-0.5">{lbl}</label>
+                        <input type="number" min={0} max={50} value={margins[k] ?? 15}
+                          onChange={e => patchMargins({ [k]: Number(e.target.value) })}
+                          className="w-full text-xs border border-gray-200 rounded-lg px-2 py-1.5 focus:outline-none" />
+                      </div>
+                    ))}
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs text-gray-500 mb-1">Header Height (mm)</label>
+                    <input type="number" min={0} max={80} value={page.headerHeight ?? 0}
+                      onChange={e => patchPage({ headerHeight: Number(e.target.value) })}
+                      className="w-full text-xs border border-gray-200 rounded-lg px-2 py-1.5 focus:outline-none" />
+                    <p className="text-[10px] text-gray-400 mt-0.5">0 = no guide line</p>
+                  </div>
+                  <div>
+                    <label className="block text-xs text-gray-500 mb-1">Footer Height (mm)</label>
+                    <input type="number" min={0} max={80} value={page.footerHeight ?? 0}
+                      onChange={e => patchPage({ footerHeight: Number(e.target.value) })}
+                      className="w-full text-xs border border-gray-200 rounded-lg px-2 py-1.5 focus:outline-none" />
+                    <p className="text-[10px] text-gray-400 mt-0.5">0 = no guide line</p>
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Header settings */}
           <div className="bg-white border border-gray-200 rounded-xl overflow-hidden">
-            <button
-              onClick={() => setHeaderOpen(o => !o)}
-              className="w-full flex items-center justify-between px-4 py-3 text-sm font-semibold text-gray-800 hover:bg-gray-50 transition-colors"
-            >
+            <button onClick={() => setHeaderOpen(o => !o)}
+              className="w-full flex items-center justify-between px-4 py-3 text-sm font-semibold text-gray-800 hover:bg-gray-50 transition-colors">
               Header / Letterhead
               <ChevronDown size={14} className={`text-gray-400 transition-transform ${headerOpen ? 'rotate-180' : ''}`} />
             </button>
             {headerOpen && (
               <div className="px-4 pb-4 space-y-3 border-t border-gray-100">
                 <div className="grid grid-cols-2 gap-2 pt-3">
-                  {[
-                    ['showLogo', 'Company Logo'],
-                    ['showEntityName', 'Entity Name'],
-                    ['showAddress', 'Address'],
-                    ['showGstin', 'GSTIN'],
-                  ].map(([key, label]) => (
+                  {[['showLogo', 'Company Logo'], ['showEntityName', 'Entity Name'], ['showAddress', 'Address'], ['showGstin', 'GSTIN']].map(([key, label]) => (
                     <label key={key} className="flex items-center gap-2 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={!!tpl.header[key]}
-                        onChange={e => patchHeader({ [key]: e.target.checked })}
-                        className="rounded border-gray-300 text-brand-blue focus:ring-brand-blue/30"
-                      />
+                      <input type="checkbox" checked={!!tpl.header[key]} onChange={e => patchHeader({ [key]: e.target.checked })}
+                        className="rounded border-gray-300 text-brand-blue focus:ring-brand-blue/30" />
                       <span className="text-xs text-gray-700">{label}</span>
                     </label>
                   ))}
@@ -671,6 +842,15 @@ export default function DocumentTemplateEditor() {
                     ))}
                   </div>
                 </div>
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="text-xs text-gray-500">Right-side text (optional)</label>
+                    <VarInsert docType={tpl.docType} onInsert={insertHeaderVar} />
+                  </div>
+                  <input ref={headerRtRef} value={tpl.header.rightText ?? ''} onChange={e => patchHeader({ rightText: e.target.value })}
+                    placeholder="e.g. Invoice No: {{invoice.no}}"
+                    className="w-full text-xs border border-gray-200 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-brand-blue/30" />
+                </div>
               </div>
             )}
           </div>
@@ -678,17 +858,10 @@ export default function DocumentTemplateEditor() {
           {/* Blocks */}
           <div className="space-y-2">
             {tpl.blocks.map((block, i) => (
-              <BlockRow
-                key={block.id}
-                block={block}
-                index={i}
-                total={tpl.blocks.length}
+              <BlockRow key={block.id} block={block} index={i} total={tpl.blocks.length}
                 expanded={expandedBlockId === block.id}
                 onToggle={() => setExpandedBlockId(x => x === block.id ? null : block.id)}
-                onMove={moveBlock}
-                onRemove={removeBlock}
-                onPatch={patchBlock}
-              />
+                onMove={moveBlock} onRemove={removeBlock} onPatch={patchBlock} docType={tpl.docType} />
             ))}
           </div>
 
@@ -697,13 +870,9 @@ export default function DocumentTemplateEditor() {
             <p className="text-xs text-gray-500 font-medium mb-2">Add Block</p>
             <div className="flex flex-wrap gap-2">
               {BLOCK_PALETTE.map(({ type, icon: Icon, label }) => (
-                <button
-                  key={type}
-                  onClick={() => addBlock(type)}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-gray-700 bg-gray-50 border border-gray-200 rounded-lg hover:bg-gray-100 transition-colors"
-                >
-                  <Icon size={12} className="text-gray-500" />
-                  {label}
+                <button key={type} onClick={() => addBlock(type)}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-gray-700 bg-gray-50 border border-gray-200 rounded-lg hover:bg-gray-100 transition-colors">
+                  <Icon size={12} className="text-gray-500" />{label}
                 </button>
               ))}
             </div>
@@ -711,31 +880,25 @@ export default function DocumentTemplateEditor() {
 
           {/* Footer settings */}
           <div className="bg-white border border-gray-200 rounded-xl overflow-hidden">
-            <button
-              onClick={() => setFooterOpen(o => !o)}
-              className="w-full flex items-center justify-between px-4 py-3 text-sm font-semibold text-gray-800 hover:bg-gray-50 transition-colors"
-            >
+            <button onClick={() => setFooterOpen(o => !o)}
+              className="w-full flex items-center justify-between px-4 py-3 text-sm font-semibold text-gray-800 hover:bg-gray-50 transition-colors">
               Footer
               <ChevronDown size={14} className={`text-gray-400 transition-transform ${footerOpen ? 'rotate-180' : ''}`} />
             </button>
             {footerOpen && (
               <div className="px-4 pb-4 space-y-3 border-t border-gray-100 pt-3">
                 <div>
-                  <label className="block text-xs text-gray-500 mb-1">Footer text</label>
-                  <input
-                    value={tpl.footer.text ?? ''}
-                    onChange={e => patchFooter({ text: e.target.value })}
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="text-xs text-gray-500">Footer text</label>
+                    <VarInsert docType={tpl.docType} onInsert={insertFooterVar} />
+                  </div>
+                  <input ref={footerInputRef} value={tpl.footer.text ?? ''} onChange={e => patchFooter({ text: e.target.value })}
                     placeholder="e.g. Thank you for your business!"
-                    className="w-full text-xs border border-gray-200 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-brand-blue/30"
-                  />
+                    className="w-full text-xs border border-gray-200 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-brand-blue/30" />
                 </div>
                 <label className="flex items-center gap-2 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={!!tpl.footer.showPageNumber}
-                    onChange={e => patchFooter({ showPageNumber: e.target.checked })}
-                    className="rounded border-gray-300 text-brand-blue focus:ring-brand-blue/30"
-                  />
+                  <input type="checkbox" checked={!!tpl.footer.showPageNumber} onChange={e => patchFooter({ showPageNumber: e.target.checked })}
+                    className="rounded border-gray-300 text-brand-blue focus:ring-brand-blue/30" />
                   <span className="text-xs text-gray-700">Show page number</span>
                 </label>
               </div>
