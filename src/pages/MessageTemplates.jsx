@@ -2,12 +2,13 @@ import { useState, useEffect, useRef } from 'react'
 import {
   FileText, Plus, Edit2, ToggleLeft, ToggleRight,
   Smartphone, MessageSquare, Mail, Search, X, Info,
-  CheckCircle2,
+  CheckCircle2, RefreshCw, Eye, MapPin, Trash2, AlertCircle,
 } from 'lucide-react'
 import Button from '../components/ui/Button'
 import Modal from '../components/ui/Modal'
 import {
-  getTemplates, saveTemplate, toggleTemplate, subscribeTemplates,
+  getTemplates, saveTemplate, toggleTemplate, deleteTemplate,
+  subscribeTemplates, syncFromProvider, saveVariableMap,
   EVENT_META,
 } from '../data/notificationTemplatesStore'
 import { render, TEMPLATE_VARS } from '../utils/templateRender'
@@ -31,6 +32,11 @@ const TYPE_COLOR = {
   Transactional: 'text-blue-700 bg-blue-50 border-blue-200',
   Promotional:   'text-orange-700 bg-orange-50 border-orange-200',
 }
+const APPROVAL_COLOR = {
+  Approved: 'text-green-700 bg-green-50 border-green-200',
+  Pending:  'text-amber-700 bg-amber-50 border-amber-200',
+  Rejected: 'text-red-700 bg-red-50 border-red-200',
+}
 
 const SAMPLE_VARS = {
   customer_name: 'Rahul Sharma',
@@ -49,7 +55,7 @@ const EMPTY_FORM = {
   id: null,
   name: '',
   eventKey: 'custom',
-  channel: 'SMS',
+  channel: 'Email',
   messageType: 'Transactional',
   subject: '',
   body: '',
@@ -57,9 +63,26 @@ const EMPTY_FORM = {
   active: true,
 }
 
-function smsSegments(body) {
-  if (!body) return 0
-  return Math.ceil(body.length / 160)
+function fmtDateTime(iso) {
+  if (!iso) return '—'
+  return new Date(iso).toLocaleString('en-IN', {
+    day: '2-digit', month: 'short', year: 'numeric',
+    hour: '2-digit', minute: '2-digit',
+  })
+}
+
+// Extract {{n}} or {#name#} provider placeholders from body
+function extractProviderPlaceholders(body) {
+  if (!body) return []
+  const regex = /\{\{(\d+)\}\}|\{#([^#]+)#\}/g
+  const seen = new Set()
+  const phs = []
+  let match
+  while ((match = regex.exec(body)) !== null) {
+    const ph = match[0]
+    if (!seen.has(ph)) { seen.add(ph); phs.push(ph) }
+  }
+  return phs
 }
 
 // ── Chip row ──────────────────────────────────────────────────────────────────
@@ -81,7 +104,7 @@ function VarChips({ onInsert }) {
   )
 }
 
-// ── Editor Modal ──────────────────────────────────────────────────────────────
+// ── Email Editor Modal ────────────────────────────────────────────────────────
 
 function TemplateEditor({ isOpen, onClose, initial }) {
   const [form, setForm] = useState(EMPTY_FORM)
@@ -119,15 +142,18 @@ function TemplateEditor({ isOpen, onClose, initial }) {
       name: form.name.trim(),
       body: form.body.trim(),
       subject: form.subject.trim(),
-      dltTemplateId: form.dltTemplateId.trim() || null,
+      dltTemplateId: null,
+      source: 'platform',
+      approvalStatus: null,
+      providerTemplateId: null,
+      lastSyncedAt: null,
+      variableMap: null,
     })
     setSaved(true)
     setTimeout(() => { setSaved(false); onClose() }, 900)
   }
 
   const preview = render(form.body, SAMPLE_VARS)
-  const charCount = form.body.length
-  const segments  = smsSegments(form.body)
 
   const eventOptions = [
     { value: 'custom', label: 'Custom (Broadcast)' },
@@ -138,7 +164,7 @@ function TemplateEditor({ isOpen, onClose, initial }) {
     <Modal
       isOpen={isOpen}
       onClose={onClose}
-      title={form.id ? 'Edit Template' : 'New Template'}
+      title={form.id ? 'Edit Email Template' : 'New Email Template'}
       size="xl"
       footer={
         <div className="flex items-center gap-3 justify-end">
@@ -168,7 +194,7 @@ function TemplateEditor({ isOpen, onClose, initial }) {
             />
           </div>
 
-          {/* Event + Channel + Type */}
+          {/* Event + Channel label + Type */}
           <div className="grid grid-cols-2 gap-2.5">
             <div>
               <label className="block text-xs font-semibold text-gray-600 mb-1">Event</label>
@@ -184,63 +210,38 @@ function TemplateEditor({ isOpen, onClose, initial }) {
             </div>
             <div>
               <label className="block text-xs font-semibold text-gray-600 mb-1">Channel</label>
-              <select
-                className="w-full border border-surface-border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-brand-blue/30"
-                value={form.channel}
-                onChange={e => set('channel', e.target.value)}
-              >
-                {CHANNELS.map(c => <option key={c}>{c}</option>)}
-              </select>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-2 gap-2.5">
-            <div>
-              <label className="block text-xs font-semibold text-gray-600 mb-1">Message Type</label>
-              <select
-                className="w-full border border-surface-border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-brand-blue/30"
-                value={form.messageType}
-                onChange={e => set('messageType', e.target.value)}
-              >
-                {TYPES.map(t => <option key={t}>{t}</option>)}
-              </select>
-            </div>
-            {form.channel === 'SMS' && (
-              <div>
-                <label className="block text-xs font-semibold text-gray-600 mb-1">DLT Template ID</label>
-                <input
-                  className="w-full border border-surface-border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-brand-blue/30"
-                  placeholder="DLT-XXX-001"
-                  value={form.dltTemplateId}
-                  onChange={e => set('dltTemplateId', e.target.value)}
-                />
+              <div className="flex items-center gap-2 border border-surface-border rounded-lg px-3 py-2 bg-blue-50/60">
+                <Mail size={13} className="text-blue-600" />
+                <span className="text-sm font-medium text-blue-700">Email</span>
               </div>
-            )}
+            </div>
           </div>
 
-          {/* Subject (Email only) */}
-          {form.channel === 'Email' && (
-            <div>
-              <label className="block text-xs font-semibold text-gray-600 mb-1">Subject</label>
-              <input
-                className="w-full border border-surface-border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-brand-blue/30"
-                placeholder="e.g. Invoice #{invoice_no} Generated"
-                value={form.subject}
-                onChange={e => set('subject', e.target.value)}
-              />
-            </div>
-          )}
+          <div>
+            <label className="block text-xs font-semibold text-gray-600 mb-1">Message Type</label>
+            <select
+              className="w-full border border-surface-border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-brand-blue/30"
+              value={form.messageType}
+              onChange={e => set('messageType', e.target.value)}
+            >
+              {TYPES.map(t => <option key={t}>{t}</option>)}
+            </select>
+          </div>
+
+          {/* Subject */}
+          <div>
+            <label className="block text-xs font-semibold text-gray-600 mb-1">Subject</label>
+            <input
+              className="w-full border border-surface-border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-brand-blue/30"
+              placeholder="e.g. Invoice #{invoice_no} Generated"
+              value={form.subject}
+              onChange={e => set('subject', e.target.value)}
+            />
+          </div>
 
           {/* Body */}
           <div>
-            <div className="flex items-center justify-between mb-1">
-              <label className="text-xs font-semibold text-gray-600">Message Body *</label>
-              {form.channel === 'SMS' && (
-                <span className="text-[11px] text-gray-400">
-                  {charCount} chars · {segments} segment{segments !== 1 ? 's' : ''}
-                </span>
-              )}
-            </div>
+            <label className="text-xs font-semibold text-gray-600 block mb-1">Message Body *</label>
             <textarea
               ref={textareaRef}
               rows={6}
@@ -261,55 +262,25 @@ function TemplateEditor({ isOpen, onClose, initial }) {
             Showing sample values for variables
           </div>
 
-          {form.channel === 'Email' ? (
-            <div className="border border-surface-border rounded-xl overflow-hidden text-sm">
+          <div className="border border-surface-border rounded-xl overflow-hidden text-sm">
+            <div className="bg-gray-50 px-4 py-2.5 border-b border-surface-border">
+              <span className="text-xs text-gray-400 font-medium">From:</span>
+              <span className="ml-2 text-gray-600">noreply@cityline.in</span>
+            </div>
+            {form.subject && (
               <div className="bg-gray-50 px-4 py-2.5 border-b border-surface-border">
-                <span className="text-xs text-gray-400 font-medium">From:</span>
-                <span className="ml-2 text-gray-600">noreply@cityline.in</span>
+                <span className="text-xs text-gray-400 font-medium">Subject:</span>
+                <span className="ml-2 text-gray-700 font-medium">
+                  {render(form.subject, SAMPLE_VARS)}
+                </span>
               </div>
-              {form.subject && (
-                <div className="bg-gray-50 px-4 py-2.5 border-b border-surface-border">
-                  <span className="text-xs text-gray-400 font-medium">Subject:</span>
-                  <span className="ml-2 text-gray-700 font-medium">
-                    {render(form.subject, SAMPLE_VARS)}
-                  </span>
-                </div>
-              )}
-              <div className="p-4">
-                <pre className="whitespace-pre-wrap font-sans text-sm text-gray-700 leading-relaxed">
-                  {preview || <span className="text-gray-300 italic">No body yet…</span>}
-                </pre>
-              </div>
+            )}
+            <div className="p-4">
+              <pre className="whitespace-pre-wrap font-sans text-sm text-gray-700 leading-relaxed">
+                {preview || <span className="text-gray-300 italic">No body yet…</span>}
+              </pre>
             </div>
-          ) : form.channel === 'WhatsApp' ? (
-            <div className="bg-[#e5ddd5] rounded-xl p-4 min-h-[160px]">
-              <div className="bg-white rounded-xl rounded-tl-none px-4 py-3 shadow-sm max-w-[90%]">
-                <pre className="whitespace-pre-wrap font-sans text-sm text-gray-800 leading-relaxed">
-                  {preview || <span className="text-gray-300 italic">No body yet…</span>}
-                </pre>
-                <p className="text-[10px] text-gray-400 text-right mt-1">12:34 PM ✓✓</p>
-              </div>
-            </div>
-          ) : (
-            <div className="bg-gray-50 border border-surface-border rounded-xl p-4">
-              <div className="flex items-start gap-2.5">
-                <div className="w-8 h-8 rounded-full bg-green-100 flex items-center justify-center shrink-0">
-                  <Smartphone size={14} className="text-green-600" />
-                </div>
-                <div className="flex-1">
-                  <p className="text-xs font-semibold text-gray-700 mb-1">SMS Preview</p>
-                  <p className="text-sm text-gray-700 leading-relaxed">
-                    {preview || <span className="text-gray-300 italic">No body yet…</span>}
-                  </p>
-                  {form.body.length > 0 && (
-                    <p className="text-[10px] text-gray-400 mt-2">
-                      {charCount} / {segments * 160} chars · {segments} SMS segment{segments !== 1 ? 's' : ''}
-                    </p>
-                  )}
-                </div>
-              </div>
-            </div>
-          )}
+          </div>
 
           <div className="flex items-center gap-3 pt-1">
             <span className="text-xs font-semibold text-gray-600">Active</span>
@@ -327,6 +298,156 @@ function TemplateEditor({ isOpen, onClose, initial }) {
   )
 }
 
+// ── View Modal (read-only for provider templates) ─────────────────────────────
+
+function ViewModal({ isOpen, onClose, template }) {
+  if (!template) return null
+  const preview = render(template.body, SAMPLE_VARS)
+
+  return (
+    <Modal isOpen={isOpen} onClose={onClose} title="View Template" size="lg">
+      <div className="space-y-4">
+        {/* Provider meta */}
+        <div className="grid grid-cols-3 gap-3 p-3 bg-gray-50 rounded-xl border border-surface-border text-sm">
+          <div>
+            <p className="text-xs text-gray-400 mb-0.5">Provider Template ID</p>
+            <p className="font-mono font-medium text-gray-700 text-xs">{template.providerTemplateId ?? '—'}</p>
+          </div>
+          <div>
+            <p className="text-xs text-gray-400 mb-0.5">Approval Status</p>
+            <span className={`inline-flex items-center text-xs font-semibold px-2 py-0.5 rounded-full border ${APPROVAL_COLOR[template.approvalStatus] ?? 'bg-gray-50 border-gray-200 text-gray-600'}`}>
+              {template.approvalStatus ?? '—'}
+            </span>
+          </div>
+          <div>
+            <p className="text-xs text-gray-400 mb-0.5">Last Synced</p>
+            <p className="text-xs text-gray-600">{fmtDateTime(template.lastSyncedAt)}</p>
+          </div>
+        </div>
+
+        {/* Body */}
+        <div>
+          <p className="text-xs font-semibold text-gray-600 mb-1">Message Body</p>
+          <pre className="bg-gray-50 rounded-xl p-3 text-sm text-gray-700 whitespace-pre-wrap font-sans border border-surface-border leading-relaxed">
+            {template.body}
+          </pre>
+        </div>
+
+        {/* Preview */}
+        <div>
+          <p className="text-xs font-semibold text-gray-600 mb-1 flex items-center gap-1.5">
+            Preview
+            <span className="text-[11px] font-normal text-gray-400">(with sample values)</span>
+          </p>
+          <pre className="bg-blue-50 rounded-xl p-3 text-sm text-gray-700 whitespace-pre-wrap font-sans border border-blue-100 leading-relaxed">
+            {preview || <span className="text-gray-400 italic">No preview available</span>}
+          </pre>
+        </div>
+
+        <div className="flex justify-end">
+          <Button variant="secondary" onClick={onClose}>Close</Button>
+        </div>
+      </div>
+    </Modal>
+  )
+}
+
+// ── Map to Event Modal ────────────────────────────────────────────────────────
+
+function MapToEventModal({ isOpen, onClose, template }) {
+  const [selectedEvent, setSelectedEvent] = useState('')
+  const [varMappings, setVarMappings] = useState({})
+
+  useEffect(() => {
+    if (isOpen && template) {
+      setSelectedEvent(template.eventKey ?? '')
+      const phs = extractProviderPlaceholders(template.body)
+      const initial = {}
+      phs.forEach(ph => { initial[ph] = template.variableMap?.[ph] ?? '' })
+      setVarMappings(initial)
+    }
+  }, [isOpen, template])
+
+  if (!template) return null
+
+  const eventOptions = [
+    { value: 'custom', label: 'Custom (Broadcast)' },
+    ...Object.entries(EVENT_META).map(([k, v]) => ({ value: k, label: v.name })),
+  ]
+
+  const placeholders = extractProviderPlaceholders(template.body)
+
+  const handleSave = () => {
+    if (!selectedEvent) return
+    saveVariableMap(template.id, selectedEvent, varMappings)
+    onClose()
+  }
+
+  return (
+    <Modal isOpen={isOpen} onClose={onClose} title="Map to Event" size="sm">
+      <div className="space-y-4">
+        {/* Event picker */}
+        <div>
+          <label className="block text-xs font-semibold text-gray-600 mb-1">Event *</label>
+          <select
+            className="w-full border border-surface-border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-brand-blue/30"
+            value={selectedEvent}
+            onChange={e => setSelectedEvent(e.target.value)}
+          >
+            <option value="">— Select event —</option>
+            {eventOptions.map(o => (
+              <option key={o.value} value={o.value}>{o.label}</option>
+            ))}
+          </select>
+        </div>
+
+        {/* Body preview */}
+        <div>
+          <p className="text-xs font-semibold text-gray-600 mb-1">Template Body</p>
+          <pre className="bg-gray-50 rounded-lg p-3 text-xs text-gray-600 whitespace-pre-wrap font-mono max-h-28 overflow-y-auto border border-surface-border">
+            {template.body}
+          </pre>
+        </div>
+
+        {/* Variable mapping for provider-style placeholders */}
+        {placeholders.length > 0 && (
+          <div>
+            <p className="text-xs font-semibold text-gray-600 mb-2">Map Variables</p>
+            <div className="space-y-2">
+              {placeholders.map(ph => (
+                <div key={ph} className="flex items-center gap-2">
+                  <code className="shrink-0 text-xs bg-amber-50 border border-amber-200 text-amber-700 px-2 py-1 rounded font-mono">{ph}</code>
+                  <span className="text-gray-400 text-xs">→</span>
+                  <select
+                    className="flex-1 border border-surface-border rounded-lg px-2 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-brand-blue/30"
+                    value={varMappings[ph] ?? ''}
+                    onChange={e => setVarMappings(m => ({ ...m, [ph]: e.target.value }))}
+                  >
+                    <option value="">— skip —</option>
+                    {TEMPLATE_VARS.map(v => <option key={v} value={v}>{v}</option>)}
+                  </select>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {placeholders.length === 0 && (
+          <div className="flex items-center gap-2 p-2.5 bg-green-50 border border-green-200 rounded-lg">
+            <CheckCircle2 size={13} className="text-green-500 shrink-0" />
+            <p className="text-xs text-green-700">This template already uses our variable format — no remapping needed.</p>
+          </div>
+        )}
+
+        <div className="flex justify-end gap-2 pt-1">
+          <Button variant="ghost" onClick={onClose}>Cancel</Button>
+          <Button onClick={handleSave} disabled={!selectedEvent}>Save Mapping</Button>
+        </div>
+      </div>
+    </Modal>
+  )
+}
+
 // ── Page ──────────────────────────────────────────────────────────────────────
 
 export default function MessageTemplates() {
@@ -336,10 +457,19 @@ export default function MessageTemplates() {
   const [filterType, setFilterType]       = useState('All')
   const [editorOpen, setEditorOpen]       = useState(false)
   const [editing, setEditing]             = useState(null)
+  const [viewTemplate, setViewTemplate]   = useState(null)
+  const [mapTemplate, setMapTemplate]     = useState(null)
+  const [deleteId, setDeleteId]           = useState(null)
+  const [toast, setToast]                 = useState(null)
 
   useEffect(() => {
     return subscribeTemplates(setTemplates)
   }, [])
+
+  const showToast = (msg) => {
+    setToast(msg)
+    setTimeout(() => setToast(null), 3500)
+  }
 
   const filtered = templates.filter(t => {
     if (filterChannel !== 'All' && t.channel !== filterChannel) return false
@@ -348,15 +478,26 @@ export default function MessageTemplates() {
       const q = search.toLowerCase()
       return (
         t.name.toLowerCase().includes(q) ||
-        t.eventKey.toLowerCase().includes(q) ||
-        t.body.toLowerCase().includes(q)
+        (t.eventKey ?? '').toLowerCase().includes(q) ||
+        t.body.toLowerCase().includes(q) ||
+        (t.providerTemplateId ?? '').toLowerCase().includes(q)
       )
     }
     return true
   })
 
-  const openNew  = () => { setEditing(null);  setEditorOpen(true) }
-  const openEdit = (t) => { setEditing(t);    setEditorOpen(true) }
+  const openNew  = () => { setEditing(null); setEditorOpen(true) }
+  const openEdit = (t) => { setEditing(t);   setEditorOpen(true) }
+
+  const handleSync = () => {
+    syncFromProvider()
+    showToast('Synced 2 new templates from provider')
+  }
+
+  const handleDelete = (id) => {
+    deleteTemplate(id)
+    setDeleteId(null)
+  }
 
   return (
     <div className="p-6 space-y-5">
@@ -371,7 +512,26 @@ export default function MessageTemplates() {
             Manage SMS, WhatsApp and Email templates for automated notifications and broadcasts
           </p>
         </div>
-        <Button icon={<Plus size={15} />} onClick={openNew}>New Template</Button>
+        <div className="flex items-center gap-2">
+          <Button
+            variant="secondary"
+            icon={<RefreshCw size={14} />}
+            onClick={handleSync}
+          >
+            Sync from Provider
+          </Button>
+          <Button icon={<Plus size={15} />} onClick={openNew}>New Template</Button>
+        </div>
+      </div>
+
+      {/* Provider sync hint */}
+      <div className="flex items-start gap-2 p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-700">
+        <Info size={13} className="shrink-0 mt-0.5" />
+        <span>
+          <strong>SMS &amp; WhatsApp templates</strong> are synced from the provider (DLT / WhatsApp Business API) and are <strong>read-only</strong> here.
+          Use <strong>Map to Event</strong> to link a synced template to a notification event.
+          Only <strong>Email</strong> templates can be created or edited on this platform.
+        </span>
       </div>
 
       {/* Filters */}
@@ -421,7 +581,7 @@ export default function MessageTemplates() {
             <tr className="bg-gray-50/80 border-b border-surface-border">
               <th className="text-left px-5 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wide">Name / Event</th>
               <th className="text-left px-4 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wide">Channel</th>
-              <th className="text-left px-4 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wide">Type</th>
+              <th className="text-left px-4 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wide">Type / Status</th>
               <th className="text-left px-4 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wide">Preview</th>
               <th className="px-4 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wide text-center">Active</th>
               <th className="px-4 py-3" />
@@ -436,32 +596,74 @@ export default function MessageTemplates() {
               </tr>
             )}
             {filtered.map(t => {
-              const ChanIcon = CHANNEL_ICON[t.channel]
-              const eventLabel = t.eventKey === 'custom'
-                ? 'Custom (Broadcast)'
-                : (EVENT_META[t.eventKey]?.name ?? t.eventKey)
+              const ChanIcon  = CHANNEL_ICON[t.channel]
+              const isProvider = t.source === 'provider'
+              const eventLabel = !t.eventKey
+                ? null
+                : t.eventKey === 'custom'
+                  ? 'Custom (Broadcast)'
+                  : (EVENT_META[t.eventKey]?.name ?? t.eventKey)
+
               return (
                 <tr key={t.id} className="hover:bg-gray-50/50 transition-colors">
+                  {/* Name / Event */}
                   <td className="px-5 py-3.5">
                     <p className="font-medium text-gray-800 leading-tight">{t.name}</p>
-                    <p className="text-xs text-gray-400 mt-0.5">{eventLabel}</p>
+                    <div className="flex items-center gap-1.5 mt-0.5 flex-wrap">
+                      {eventLabel ? (
+                        <p className="text-xs text-gray-400">{eventLabel}</p>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 text-[11px] font-semibold px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200 text-amber-700">
+                          <AlertCircle size={10} />
+                          Not mapped
+                        </span>
+                      )}
+                    </div>
                   </td>
+
+                  {/* Channel */}
                   <td className="px-4 py-3.5">
                     <span className={`inline-flex items-center gap-1.5 text-xs font-medium px-2.5 py-1 rounded-full border ${CHANNEL_COLOR[t.channel]}`}>
                       <ChanIcon size={11} />
                       {t.channel}
                     </span>
+                    {isProvider && (
+                      <div className="mt-1.5 space-y-0.5">
+                        <span className="inline-flex items-center gap-1 text-[10px] font-medium px-1.5 py-0.5 rounded bg-gray-100 text-gray-500 border border-gray-200">
+                          Synced from provider
+                        </span>
+                        {t.providerTemplateId && (
+                          <p className="text-[10px] font-mono text-gray-400 mt-0.5">{t.providerTemplateId}</p>
+                        )}
+                      </div>
+                    )}
                   </td>
+
+                  {/* Type / Approval Status */}
                   <td className="px-4 py-3.5">
                     <span className={`inline-flex items-center text-xs font-medium px-2.5 py-1 rounded-full border ${TYPE_COLOR[t.messageType]}`}>
                       {t.messageType}
                     </span>
+                    {isProvider && t.approvalStatus && (
+                      <div className="mt-1.5">
+                        <span className={`inline-flex items-center text-[11px] font-semibold px-2 py-0.5 rounded-full border ${APPROVAL_COLOR[t.approvalStatus] ?? 'bg-gray-50 border-gray-200 text-gray-500'}`}>
+                          {t.approvalStatus}
+                        </span>
+                        {t.lastSyncedAt && (
+                          <p className="text-[10px] text-gray-400 mt-0.5">Last synced {fmtDateTime(t.lastSyncedAt)}</p>
+                        )}
+                      </div>
+                    )}
                   </td>
+
+                  {/* Preview */}
                   <td className="px-4 py-3.5 max-w-[280px]">
                     <p className="text-xs text-gray-500 truncate leading-relaxed">
                       {t.body.slice(0, 90)}{t.body.length > 90 ? '…' : ''}
                     </p>
                   </td>
+
+                  {/* Active toggle */}
                   <td className="px-4 py-3.5 text-center">
                     <button
                       onClick={() => toggleTemplate(t.id)}
@@ -474,13 +676,46 @@ export default function MessageTemplates() {
                       }
                     </button>
                   </td>
+
+                  {/* Actions */}
                   <td className="px-4 py-3.5 text-right">
-                    <button
-                      onClick={() => openEdit(t)}
-                      className="p-1.5 rounded-lg hover:bg-gray-100 text-gray-400 hover:text-gray-600 transition-colors"
-                    >
-                      <Edit2 size={14} />
-                    </button>
+                    <div className="flex items-center justify-end gap-1">
+                      {isProvider ? (
+                        <>
+                          <button
+                            onClick={() => setViewTemplate(t)}
+                            className="p-1.5 rounded-lg hover:bg-gray-100 text-gray-400 hover:text-gray-600 transition-colors"
+                            title="View"
+                          >
+                            <Eye size={14} />
+                          </button>
+                          <button
+                            onClick={() => setMapTemplate(t)}
+                            className="p-1.5 rounded-lg hover:bg-blue-50 text-gray-400 hover:text-brand-blue transition-colors"
+                            title="Map to Event"
+                          >
+                            <MapPin size={14} />
+                          </button>
+                        </>
+                      ) : (
+                        <>
+                          <button
+                            onClick={() => openEdit(t)}
+                            className="p-1.5 rounded-lg hover:bg-gray-100 text-gray-400 hover:text-gray-600 transition-colors"
+                            title="Edit"
+                          >
+                            <Edit2 size={14} />
+                          </button>
+                          <button
+                            onClick={() => setDeleteId(t.id)}
+                            className="p-1.5 rounded-lg hover:bg-red-50 text-gray-400 hover:text-red-500 transition-colors"
+                            title="Delete"
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        </>
+                      )}
+                    </div>
                   </td>
                 </tr>
               )
@@ -489,12 +724,52 @@ export default function MessageTemplates() {
         </table>
       </div>
 
-      {/* Editor Modal */}
+      {/* Email Editor Modal */}
       <TemplateEditor
         isOpen={editorOpen}
         onClose={() => setEditorOpen(false)}
         initial={editing}
       />
+
+      {/* View Modal */}
+      <ViewModal
+        isOpen={!!viewTemplate}
+        onClose={() => setViewTemplate(null)}
+        template={viewTemplate}
+      />
+
+      {/* Map to Event Modal */}
+      <MapToEventModal
+        isOpen={!!mapTemplate}
+        onClose={() => setMapTemplate(null)}
+        template={mapTemplate}
+      />
+
+      {/* Delete confirm */}
+      {deleteId && (
+        <Modal
+          isOpen
+          onClose={() => setDeleteId(null)}
+          title="Delete Template"
+          size="sm"
+          footer={
+            <div className="flex justify-end gap-2">
+              <Button variant="ghost" onClick={() => setDeleteId(null)}>Cancel</Button>
+              <Button variant="danger" onClick={() => handleDelete(deleteId)}>Delete</Button>
+            </div>
+          }
+        >
+          <p className="text-sm text-gray-600">Are you sure you want to delete this template? This cannot be undone.</p>
+        </Modal>
+      )}
+
+      {/* Toast */}
+      {toast && (
+        <div className="fixed bottom-6 right-6 bg-gray-900 text-white text-sm px-4 py-2.5 rounded-xl shadow-lg z-50 flex items-center gap-2">
+          <CheckCircle2 size={14} className="text-green-400" />
+          {toast}
+        </div>
+      )}
     </div>
   )
 }

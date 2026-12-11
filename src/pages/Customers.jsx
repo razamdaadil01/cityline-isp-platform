@@ -2,7 +2,7 @@ import { useState, useMemo, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   UserPlus, Download, Filter, ChevronLeft, ChevronRight,
-  Search, X, ChevronDown, Users, Eye, Edit2, RefreshCw, MessageSquare, Smartphone, Mail, BellOff, AlertTriangle, CheckCircle,
+  Search, X, ChevronDown, Users, Eye, Edit2, RefreshCw, MessageSquare, Smartphone, Mail, BellOff, AlertTriangle, CheckCircle, Info,
 } from 'lucide-react'
 import RowActionMenu from '../components/common/RowActionMenu'
 import Button from '../components/ui/Button'
@@ -1002,9 +1002,20 @@ export default function Customers() {
               )}
 
               {/* Message */}
-              <FormField label={`Message${previewCustomer ? ` (preview for ${previewCustomer.name})` : ''}`} required>
-                <Textarea rows={4} placeholder="Type a message…" value={bulkMsgText} onChange={e => setBulkMsgText(e.target.value)} />
-              </FormField>
+              {bulkMsgChannel === 'Email' ? (
+                <FormField label={`Message${previewCustomer ? ` (preview for ${previewCustomer.name})` : ''}`} required>
+                  <Textarea rows={4} placeholder="Type a message…" value={bulkMsgText} onChange={e => setBulkMsgText(e.target.value)} />
+                </FormField>
+              ) : bulkMsgTemplateId ? (
+                <FormField label={`Message preview (${previewCustomer?.name ?? ''})`}>
+                  <Textarea rows={4} value={bulkMsgText} readOnly className="bg-gray-50 cursor-default" />
+                </FormField>
+              ) : (
+                <div className="flex items-center gap-2 p-3 bg-blue-50 border border-blue-200 rounded-lg">
+                  <Info size={14} className="text-blue-500 shrink-0" />
+                  <p className="text-xs text-blue-700">Select an approved template above to compose the {bulkMsgChannel} message.</p>
+                </div>
+              )}
 
               <div className="flex justify-end gap-2 pt-1">
                 <Button variant="secondary" size="sm" onClick={() => setBulkMsgOpen(false)}>Cancel</Button>
