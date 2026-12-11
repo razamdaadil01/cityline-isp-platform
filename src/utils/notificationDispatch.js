@@ -50,7 +50,7 @@ export function dispatchNotification(eventKey, customer, vars = {}, source = 'Tr
         customerName: customer.name ?? '',
         body: '',
         subject: '',
-        status: 'Skipped – channel off',
+        status: 'Skipped – no approved template',
         source,
       })
       return

@@ -171,17 +171,33 @@ const _RAW = [
 ]
 
 let _nextId = 1
-let _templates = _RAW.map(s => ({
-  id: `tmpl-${String(_nextId++).padStart(3, '0')}`,
-  name: s.name ?? EVENT_META[s.eventKey]?.name ?? 'Custom',
-  eventKey: s.eventKey,
-  channel: s.channel,
-  messageType: s.messageType ?? 'Transactional',
-  subject: s.subject ?? null,
-  body: s.body,
-  dltTemplateId: s.dltTemplateId ?? null,
-  active: true,
-}))
+let _templates = _RAW.map(s => {
+  const isProvider = s.channel === 'SMS' || s.channel === 'WhatsApp'
+  let providerTemplateId = null
+  if (s.channel === 'SMS') {
+    providerTemplateId = s.dltTemplateId ?? null
+  } else if (s.channel === 'WhatsApp') {
+    const slug = (s.name ?? s.eventKey ?? 'custom')
+      .toLowerCase().replace(/\s+/g, '_').replace(/[^a-z0-9_]/g, '')
+    providerTemplateId = `wa_${slug}_v1`
+  }
+  return {
+    id: `tmpl-${String(_nextId++).padStart(3, '0')}`,
+    name: s.name ?? EVENT_META[s.eventKey]?.name ?? 'Custom',
+    eventKey: s.eventKey,
+    channel: s.channel,
+    messageType: s.messageType ?? 'Transactional',
+    subject: s.subject ?? null,
+    body: s.body,
+    dltTemplateId: s.dltTemplateId ?? null,
+    active: true,
+    source: isProvider ? 'provider' : 'platform',
+    providerTemplateId,
+    approvalStatus: isProvider ? 'Approved' : null,
+    lastSyncedAt: isProvider ? '2026-12-01T09:00:00.000Z' : null,
+    variableMap: null,
+  }
+})
 
 const _listeners = []
 function notify() { _listeners.forEach(fn => fn([..._templates])) }
@@ -189,11 +205,77 @@ function notify() { _listeners.forEach(fn => fn([..._templates])) }
 export function getTemplates() { return [..._templates] }
 
 export function getTemplatesForChannel(channel) {
-  return _templates.filter(t => t.channel === channel && t.active)
+  return _templates.filter(t => {
+    if (t.channel !== channel || !t.active) return false
+    if ((channel === 'SMS' || channel === 'WhatsApp') && t.approvalStatus !== 'Approved') return false
+    return true
+  })
 }
 
 export function getTemplateForEvent(eventKey, channel) {
-  return _templates.find(t => t.eventKey === eventKey && t.channel === channel) ?? null
+  return _templates.find(t => {
+    if (t.eventKey !== eventKey || t.channel !== channel || !t.active) return false
+    if ((channel === 'SMS' || channel === 'WhatsApp') && t.approvalStatus !== 'Approved') return false
+    return true
+  }) ?? null
+}
+
+export function syncFromProvider() {
+  const now = new Date().toISOString()
+  _templates = _templates.map(t =>
+    t.source === 'provider' ? { ...t, lastSyncedAt: now } : t
+  )
+  _templates = [..._templates,
+    {
+      id: `tmpl-${String(_nextId++).padStart(3, '0')}`,
+      name: 'Bill Due Reminder',
+      eventKey: null,
+      channel: 'WhatsApp',
+      messageType: 'Transactional',
+      subject: null,
+      body: 'Dear {{1}},\n\nYour bill of ₹{{2}} is due on {{3}}.\n\nPay now: {{4}}\n\n- Cityline Networks',
+      dltTemplateId: null,
+      active: true,
+      source: 'provider',
+      providerTemplateId: 'wa_bill_due_reminder_v2',
+      approvalStatus: 'Approved',
+      lastSyncedAt: now,
+      variableMap: null,
+    },
+    {
+      id: `tmpl-${String(_nextId++).padStart(3, '0')}`,
+      name: 'Service Alert',
+      eventKey: null,
+      channel: 'SMS',
+      messageType: 'Transactional',
+      subject: null,
+      body: 'Cityline Networks: Account {#var1#} has a service update. Amount: Rs {#var2#}. Due: {#var3#}. Help: 022-4567-8900.',
+      dltTemplateId: 'DLT-SVC-002',
+      active: true,
+      source: 'provider',
+      providerTemplateId: 'DLT-SVC-002',
+      approvalStatus: 'Approved',
+      lastSyncedAt: now,
+      variableMap: null,
+    },
+  ]
+  notify()
+}
+
+export function saveVariableMap(id, eventKey, variableMap) {
+  _templates = _templates.map(t => {
+    if (t.id !== id) return t
+    let body = t.body
+    if (variableMap) {
+      Object.entries(variableMap).forEach(([placeholder, ourVar]) => {
+        if (ourVar) {
+          body = body.split(placeholder).join(`{${ourVar}}`)
+        }
+      })
+    }
+    return { ...t, eventKey: eventKey || null, variableMap, body }
+  })
+  notify()
 }
 
 export function subscribeTemplates(fn) {
