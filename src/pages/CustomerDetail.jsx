@@ -1184,6 +1184,15 @@ function ProfileTab({ customer: initCustomer, notes, setNotes, onSendMessage }) 
               </div>
             )}
           </div>
+          <div className="mt-4 pt-3 border-t border-surface-border">
+            <Button
+              variant="secondary" size="sm"
+              className="w-full justify-center"
+              onClick={() => navigate(`/customers/${cust.id}/caf`)}
+            >
+              View CAF
+            </Button>
+          </div>
         </Card>
 
         {/* Quick actions */}

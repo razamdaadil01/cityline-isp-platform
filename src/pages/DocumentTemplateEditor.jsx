@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from 'react'
+import { useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import { useParams, useSearchParams, useNavigate } from 'react-router-dom'
 import {
   ArrowLeft, ChevronDown, ChevronUp, Plus, Trash2, Check, Building2,
@@ -11,6 +11,12 @@ import {
 } from '../data/documentTemplatesStore'
 import { logAudit } from '../data/auditLogStore'
 import { getActiveCompanyEntities } from '../data/companyEntities'
+import { getInvoices } from '../data/invoicesStore'
+import { getPayments } from '../data/paymentsStore'
+import { CUSTOMERS } from '../data/customersData'
+import { amountInWords } from '../data/billingData'
+import { normalizeMode } from '../data/paymentModes'
+import DocumentRenderer from '../components/documents/DocumentRenderer'
 
 const DOC_TYPES = [
   { key: 'invoice', label: 'Invoice' },
@@ -263,6 +269,107 @@ function BlockPreview({ block, docType }) {
     return <div style={{ height: H[block.height] ?? 24 }} />
   }
   return null
+}
+
+// Convert flat SAMPLE_VALUES {"group.field": val} → nested {group: {field: val}}
+function flatToNested(flat) {
+  const out = {}
+  for (const [k, v] of Object.entries(flat)) {
+    const dot = k.indexOf('.')
+    if (dot < 0) continue
+    const group = k.slice(0, dot)
+    const field = k.slice(dot + 1)
+    if (!out[group]) out[group] = {}
+    out[group][field] = v
+  }
+  return { ...out, _lines: [], _totals: {} }
+}
+
+function buildPreviewDataForRecord(docType, recordId, entities, entity) {
+  const fmtCur = n => '₹' + Number(n).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+  if (docType === 'invoice') {
+    const rawInv = getInvoices().find(i => i.no === recordId)
+    if (!rawInv) return null
+    const cust = CUSTOMERS.find(c => c.id === rawInv.customerId)
+    const ent  = entities.find(e => e.id === rawInv.entityId) ?? entity
+    const taxable = rawInv.taxableAmount || 0
+    const igst = rawInv.igst ?? 0
+    const sgst = rawInv.sgst ?? (igst > 0 ? 0 : Math.round(taxable * 0.09 * 100) / 100)
+    const cgst = rawInv.cgst ?? (igst > 0 ? 0 : Math.round(taxable * 0.09 * 100) / 100)
+    const grandTotal = rawInv.totalAmount || (taxable + (igst > 0 ? igst : sgst + cgst))
+    return {
+      customer: { name: cust?.name ?? '', id: rawInv.customerId, address: cust?.address?.billingAddress ?? '', mobile: cust?.phone ?? '', email: cust?.email ?? '', gstin: cust?.gstNo ?? '' },
+      plan: { name: rawInv.packageName ?? rawInv.pkg ?? '', speed: '', price: fmtCur(taxable), validity: rawInv.billingPeriod ?? '30 days' },
+      invoice: { no: rawInv.no, date: rawInv.date ?? rawInv.issueDate, dueDate: rawInv.dueDate, periodStart: '', periodEnd: '', subtotal: fmtCur(taxable), cgst: fmtCur(cgst), sgst: fmtCur(sgst), igst: fmtCur(igst), total: fmtCur(grandTotal), amountInWords: amountInWords(grandTotal) },
+      company: { name: ent?.name ?? '', gstin: ent?.gstin ?? '', address: ent?.address ?? '', bankName: ent?.bank?.bankName ?? '', bankAccount: ent?.bank?.accountNo ?? '', ifsc: ent?.bank?.ifsc ?? '' },
+      _lines: (rawInv.lines || []).map(l => ({ description: l.description, hsn: l.hsnSac ?? '', amount: fmtCur(l.amount ?? l.unitPrice * l.quantity), gst: igst > 0 ? 'IGST' : 'GST', total: fmtCur(l.amount ?? l.unitPrice * l.quantity) })),
+      _totals: { subtotal: fmtCur(taxable), cgst: fmtCur(cgst), sgst: fmtCur(sgst), igst: fmtCur(igst), total: fmtCur(grandTotal) },
+    }
+  }
+  if (docType === 'receipt') {
+    const pmt = getPayments().find(p => p.id === recordId)
+    if (!pmt) return null
+    const cust = CUSTOMERS.find(c => c.id === pmt.customerId)
+    const ent  = entities.find(e => e.id === pmt.entityId) ?? entity
+    const paidAmt = pmt.paid || pmt.total || 0
+    return {
+      customer: { name: cust?.name ?? '', id: pmt.customerId, address: cust?.address?.billingAddress ?? '', mobile: cust?.phone ?? '', email: cust?.email ?? '', gstin: cust?.gstNo ?? '' },
+      payment: { receiptNo: pmt.receiptNo, date: pmt.paymentDate ?? pmt.date, mode: normalizeMode(pmt.mode), reference: pmt.orderNo !== '—' ? (pmt.orderNo ?? '') : '', status: pmt.status, amount: fmtCur(paidAmt), inWords: amountInWords(paidAmt), invoiceNos: (pmt.invoiceNos ?? []).filter(Boolean).join(', ') },
+      company: { name: ent?.name ?? '', gstin: ent?.gstin ?? '', address: ent?.address ?? '' },
+      _lines: [], _totals: { total: fmtCur(paidAmt) },
+    }
+  }
+  if (docType === 'caf') {
+    const cust = CUSTOMERS.find(c => String(c.id) === recordId)
+    if (!cust) return null
+    const cafNo = `CAF-${new Date().getFullYear()}-${String(cust.id).padStart(4, '0')}`
+    return {
+      customer: { name: cust.name, id: String(cust.id), address: cust.address?.installAddress ?? '', mobile: cust.phone ?? '', email: cust.email ?? '', gstin: cust.gstNo ?? '' },
+      plan: { name: cust.plan ?? '', speed: '', price: '', validity: '30 days' },
+      caf: { no: cafNo, activationDate: cust.createdOn ?? '', kycType: cust.kyc?.idProofType ?? 'Aadhaar Card', kycNumber: '****' + String(cust.kyc?.aadhaar ?? '').slice(-4), installationAddress: cust.address?.installAddress ?? '', salesExecutive: cust.accountManager ?? '', connectionType: cust.connectionType ?? 'Fiber' },
+      company: { name: entity?.name ?? '', gstin: entity?.gstin ?? '', address: entity?.address ?? '' },
+      _lines: [], _totals: {},
+    }
+  }
+  return null
+}
+
+function EditorPreview({ tpl, entities }) {
+  const entity   = entities.find(e => e.id === tpl.entityId) ?? entities[0]
+  const [previewId, setPreviewId] = useState('')
+  const records = useMemo(() => {
+    if (tpl.docType === 'invoice') return getInvoices().slice(0, 30).map(i => ({ id: i.no, label: i.no }))
+    if (tpl.docType === 'receipt') return getPayments().slice(0, 30).map(p => ({ id: p.id, label: p.receiptNo ?? p.id }))
+    if (tpl.docType === 'caf')     return CUSTOMERS.slice(0, 30).map(c => ({ id: String(c.id), label: c.name }))
+    return []
+  }, [tpl.docType])
+  const data = useMemo(() => {
+    if (previewId) {
+      const real = buildPreviewDataForRecord(tpl.docType, previewId, entities, entity)
+      if (real) return real
+    }
+    return flatToNested(SAMPLE_VALUES)
+  }, [previewId, tpl.docType, entities, entity])
+  const page = tpl.page ?? {}
+  const sizeLabel = `${page.size ?? 'A4'} ${page.orientation === 'landscape' ? '(Landscape)' : '(Portrait)'}`
+  return (
+    <div className="sticky top-6">
+      <div className="flex items-center justify-between mb-2">
+        <p className="text-xs text-gray-500 font-medium">Live Preview</p>
+        <span className="text-[10px] text-gray-400">{sizeLabel}</span>
+      </div>
+      {records.length > 0 && (
+        <div className="mb-2">
+          <select value={previewId} onChange={e => setPreviewId(e.target.value)}
+            className="w-full text-xs border border-gray-200 rounded-lg px-2 py-1.5 focus:outline-none focus:ring-2 focus:ring-brand-blue/30 bg-white">
+            <option value="">Preview with sample data</option>
+            {records.map(r => <option key={r.id} value={r.id}>{r.label}</option>)}
+          </select>
+        </div>
+      )}
+      <DocumentRenderer template={tpl} data={data} mode="preview" entity={entity} />
+    </div>
+  )
 }
 
 function A4Preview({ tpl, entities }) {
@@ -908,7 +1015,7 @@ export default function DocumentTemplateEditor() {
 
         {/* ── Preview column ── */}
         <div className={mobileTab === 'preview' ? '' : 'hidden xl:block'}>
-          <A4Preview tpl={tpl} entities={entities} />
+          <EditorPreview tpl={tpl} entities={entities} />
         </div>
       </div>
     </div>
