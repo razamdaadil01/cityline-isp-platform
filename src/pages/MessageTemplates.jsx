@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import {
   FileText, Plus, Edit2, ToggleLeft, ToggleRight,
   Smartphone, MessageSquare, Mail, Search, X, Info,
@@ -15,18 +16,13 @@ import { render, TEMPLATE_VARS } from '../utils/templateRender'
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
-const CHANNELS = ['SMS', 'WhatsApp', 'Email']
+const CHANNELS = ['Email', 'SMS', 'WhatsApp']
 const TYPES    = ['Transactional', 'Promotional']
 
 const CHANNEL_ICON = {
   SMS:      Smartphone,
   WhatsApp: MessageSquare,
   Email:    Mail,
-}
-const CHANNEL_COLOR = {
-  SMS:      'text-green-600 bg-green-50 border-green-200',
-  WhatsApp: 'text-emerald-600 bg-emerald-50 border-emerald-200',
-  Email:    'text-blue-600 bg-blue-50 border-blue-200',
 }
 const TYPE_COLOR = {
   Transactional: 'text-blue-700 bg-blue-50 border-blue-200',
@@ -71,7 +67,6 @@ function fmtDateTime(iso) {
   })
 }
 
-// Extract {{n}} or {#name#} provider placeholders from body
 function extractProviderPlaceholders(body) {
   if (!body) return []
   const regex = /\{\{(\d+)\}\}|\{#([^#]+)#\}/g
@@ -85,7 +80,46 @@ function extractProviderPlaceholders(body) {
   return phs
 }
 
-// ── Chip row ──────────────────────────────────────────────────────────────────
+function formatVarLabel(v) {
+  return v.split('_').map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' ')
+}
+
+function parseBodyParts(body) {
+  const parts = []
+  const regex = /\{([^{}]+)\}/g
+  let last = 0
+  let match
+  while ((match = regex.exec(body)) !== null) {
+    if (match.index > last) parts.push({ type: 'text', value: body.slice(last, match.index) })
+    parts.push({ type: 'var', value: match[1] })
+    last = match.index + match[0].length
+  }
+  if (last < body.length) parts.push({ type: 'text', value: body.slice(last) })
+  return parts
+}
+
+// ── Preview chips cell ────────────────────────────────────────────────────────
+
+function PreviewCell({ body }) {
+  const fullText = body.replace(/\{([^{}]+)\}/g, (_, v) => `[${formatVarLabel(v)}]`)
+  const parts = parseBodyParts(body)
+
+  return (
+    <div className="max-w-[280px] overflow-hidden whitespace-nowrap" title={fullText}>
+      <span className="inline-flex items-baseline gap-0.5">
+        {parts.map((p, i) =>
+          p.type === 'text'
+            ? <span key={i} className="text-xs text-gray-500">{p.value}</span>
+            : <span key={i} className="inline-flex items-center text-[10px] font-medium px-1.5 py-px rounded bg-gray-100 text-gray-500 border border-gray-200 leading-tight mx-px">
+                {`[${formatVarLabel(p.value)}]`}
+              </span>
+        )}
+      </span>
+    </div>
+  )
+}
+
+// ── Chip row (for editor) ─────────────────────────────────────────────────────
 
 function VarChips({ onInsert }) {
   return (
@@ -183,7 +217,6 @@ function TemplateEditor({ isOpen, onClose, initial }) {
       <div className="grid grid-cols-2 gap-4">
         {/* Left column — form */}
         <div className="space-y-3">
-          {/* Name */}
           <div>
             <label className="block text-xs font-semibold text-gray-600 mb-1">Template Name *</label>
             <input
@@ -194,7 +227,6 @@ function TemplateEditor({ isOpen, onClose, initial }) {
             />
           </div>
 
-          {/* Event + Channel label + Type */}
           <div className="grid grid-cols-2 gap-2.5">
             <div>
               <label className="block text-xs font-semibold text-gray-600 mb-1">Event</label>
@@ -228,7 +260,6 @@ function TemplateEditor({ isOpen, onClose, initial }) {
             </select>
           </div>
 
-          {/* Subject */}
           <div>
             <label className="block text-xs font-semibold text-gray-600 mb-1">Subject</label>
             <input
@@ -239,7 +270,6 @@ function TemplateEditor({ isOpen, onClose, initial }) {
             />
           </div>
 
-          {/* Body */}
           <div>
             <label className="text-xs font-semibold text-gray-600 block mb-1">Message Body *</label>
             <textarea
@@ -307,7 +337,6 @@ function ViewModal({ isOpen, onClose, template }) {
   return (
     <Modal isOpen={isOpen} onClose={onClose} title="View Template" size="lg">
       <div className="space-y-4">
-        {/* Provider meta */}
         <div className="grid grid-cols-3 gap-3 p-3 bg-gray-50 rounded-xl border border-surface-border text-sm">
           <div>
             <p className="text-xs text-gray-400 mb-0.5">Provider Template ID</p>
@@ -325,7 +354,6 @@ function ViewModal({ isOpen, onClose, template }) {
           </div>
         </div>
 
-        {/* Body */}
         <div>
           <p className="text-xs font-semibold text-gray-600 mb-1">Message Body</p>
           <pre className="bg-gray-50 rounded-xl p-3 text-sm text-gray-700 whitespace-pre-wrap font-sans border border-surface-border leading-relaxed">
@@ -333,7 +361,6 @@ function ViewModal({ isOpen, onClose, template }) {
           </pre>
         </div>
 
-        {/* Preview */}
         <div>
           <p className="text-xs font-semibold text-gray-600 mb-1 flex items-center gap-1.5">
             Preview
@@ -386,7 +413,6 @@ function MapToEventModal({ isOpen, onClose, template }) {
   return (
     <Modal isOpen={isOpen} onClose={onClose} title="Map to Event" size="sm">
       <div className="space-y-4">
-        {/* Event picker */}
         <div>
           <label className="block text-xs font-semibold text-gray-600 mb-1">Event *</label>
           <select
@@ -401,7 +427,6 @@ function MapToEventModal({ isOpen, onClose, template }) {
           </select>
         </div>
 
-        {/* Body preview */}
         <div>
           <p className="text-xs font-semibold text-gray-600 mb-1">Template Body</p>
           <pre className="bg-gray-50 rounded-lg p-3 text-xs text-gray-600 whitespace-pre-wrap font-mono max-h-28 overflow-y-auto border border-surface-border">
@@ -409,7 +434,6 @@ function MapToEventModal({ isOpen, onClose, template }) {
           </pre>
         </div>
 
-        {/* Variable mapping for provider-style placeholders */}
         {placeholders.length > 0 && (
           <div>
             <p className="text-xs font-semibold text-gray-600 mb-2">Map Variables</p>
@@ -451,29 +475,41 @@ function MapToEventModal({ isOpen, onClose, template }) {
 // ── Page ──────────────────────────────────────────────────────────────────────
 
 export default function MessageTemplates() {
-  const [templates, setTemplates] = useState(getTemplates)
-  const [search, setSearch]       = useState('')
-  const [filterChannel, setFilterChannel] = useState('All')
-  const [filterType, setFilterType]       = useState('All')
-  const [editorOpen, setEditorOpen]       = useState(false)
-  const [editing, setEditing]             = useState(null)
-  const [viewTemplate, setViewTemplate]   = useState(null)
-  const [mapTemplate, setMapTemplate]     = useState(null)
-  const [deleteId, setDeleteId]           = useState(null)
-  const [toast, setToast]                 = useState(null)
+  const [searchParams, setSearchParams] = useSearchParams()
+  const activeChannel = searchParams.get('channel') ?? 'Email'
+
+  const [templates, setTemplates]           = useState(getTemplates)
+  const [search, setSearch]                 = useState('')
+  const [filterType, setFilterType]         = useState('All')
+  const [filterNotMapped, setFilterNotMapped] = useState(false)
+  const [editorOpen, setEditorOpen]         = useState(false)
+  const [editing, setEditing]               = useState(null)
+  const [viewTemplate, setViewTemplate]     = useState(null)
+  const [mapTemplate, setMapTemplate]       = useState(null)
+  const [deleteId, setDeleteId]             = useState(null)
+  const [toast, setToast]                   = useState(null)
 
   useEffect(() => {
     return subscribeTemplates(setTemplates)
   }, [])
+
+  useEffect(() => {
+    setFilterNotMapped(false)
+  }, [activeChannel])
 
   const showToast = (msg) => {
     setToast(msg)
     setTimeout(() => setToast(null), 3500)
   }
 
-  const filtered = templates.filter(t => {
-    if (filterChannel !== 'All' && t.channel !== filterChannel) return false
-    if (filterType    !== 'All' && t.messageType !== filterType) return false
+  const setActiveChannel = (ch) => setSearchParams({ channel: ch })
+  const countFor = (ch) => templates.filter(t => t.channel === ch).length
+
+  const tabTemplates = templates.filter(t => t.channel === activeChannel)
+
+  const filtered = tabTemplates.filter(t => {
+    if (filterType !== 'All' && t.messageType !== filterType) return false
+    if (filterNotMapped && t.eventKey) return false
     if (search) {
       const q = search.toLowerCase()
       return (
@@ -485,6 +521,14 @@ export default function MessageTemplates() {
     }
     return true
   })
+
+  const approvedCount  = tabTemplates.filter(t => t.approvalStatus === 'Approved').length
+  const notMappedCount = tabTemplates.filter(t => !t.eventKey).length
+
+  const lastSynced = tabTemplates.reduce((max, t) => {
+    if (!t.lastSyncedAt) return max
+    return !max || t.lastSyncedAt > max ? t.lastSyncedAt : max
+  }, null)
 
   const openNew  = () => { setEditing(null); setEditorOpen(true) }
   const openEdit = (t) => { setEditing(t);   setEditorOpen(true) }
@@ -499,6 +543,8 @@ export default function MessageTemplates() {
     setDeleteId(null)
   }
 
+  const isProviderTab = activeChannel !== 'Email'
+
   return (
     <div className="p-6 space-y-5">
       {/* Header */}
@@ -512,76 +558,131 @@ export default function MessageTemplates() {
             Manage SMS, WhatsApp and Email templates for automated notifications and broadcasts
           </p>
         </div>
-        <div className="flex items-center gap-2">
-          <Button
-            variant="secondary"
-            icon={<RefreshCw size={14} />}
-            onClick={handleSync}
-          >
-            Sync from Provider
-          </Button>
-          <Button icon={<Plus size={15} />} onClick={openNew}>New Template</Button>
+
+        <div className="flex items-center gap-2.5">
+          {activeChannel === 'Email' ? (
+            <Button icon={<Plus size={15} />} onClick={openNew}>New Template</Button>
+          ) : (
+            <>
+              {lastSynced && (
+                <span className="text-xs text-gray-400">
+                  Last synced: {fmtDateTime(lastSynced)}
+                </span>
+              )}
+              <Button
+                variant="secondary"
+                icon={<RefreshCw size={14} />}
+                onClick={handleSync}
+              >
+                Sync from Provider
+              </Button>
+            </>
+          )}
         </div>
       </div>
 
-      {/* Provider sync hint */}
-      <div className="flex items-start gap-2 p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-700">
-        <Info size={13} className="shrink-0 mt-0.5" />
-        <span>
-          <strong>SMS &amp; WhatsApp templates</strong> are synced from the provider (DLT / WhatsApp Business API) and are <strong>read-only</strong> here.
-          Use <strong>Map to Event</strong> to link a synced template to a notification event.
-          Only <strong>Email</strong> templates can be created or edited on this platform.
-        </span>
+      {/* Tabs + search/filter row */}
+      <div className="flex items-center gap-2.5 flex-wrap">
+        {/* Channel tabs */}
+        <div className="flex border border-surface-border rounded-lg overflow-hidden text-sm">
+          {CHANNELS.map(ch => {
+            const Icon = CHANNEL_ICON[ch]
+            const count = countFor(ch)
+            const isActive = activeChannel === ch
+            return (
+              <button
+                key={ch}
+                onClick={() => setActiveChannel(ch)}
+                className={`flex items-center gap-1.5 px-4 py-2 font-medium transition-colors border-r last:border-r-0 border-surface-border ${
+                  isActive
+                    ? 'bg-brand-blue text-white'
+                    : 'bg-white text-gray-600 hover:bg-gray-50'
+                }`}
+              >
+                <Icon size={13} />
+                {ch}
+                <span className={`text-[11px] px-1.5 py-0.5 rounded-full font-semibold leading-none ${
+                  isActive ? 'bg-white/20 text-white' : 'bg-gray-100 text-gray-500'
+                }`}>{count}</span>
+              </button>
+            )
+          })}
+        </div>
+
+        {/* Search + type filter — right-aligned */}
+        <div className="ml-auto flex items-center gap-2">
+          <div className="relative">
+            <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+            <input
+              className="pl-8 pr-8 py-2 text-sm border border-surface-border rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-blue/30 w-52"
+              placeholder="Search templates…"
+              value={search}
+              onChange={e => setSearch(e.target.value)}
+            />
+            {search && (
+              <button onClick={() => setSearch('')} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600">
+                <X size={13} />
+              </button>
+            )}
+          </div>
+
+          <select
+            className="border border-surface-border rounded-lg px-3 py-2 text-sm focus:outline-none"
+            value={filterType}
+            onChange={e => setFilterType(e.target.value)}
+          >
+            <option value="All">All Types</option>
+            {TYPES.map(t => <option key={t}>{t}</option>)}
+          </select>
+        </div>
       </div>
 
-      {/* Filters */}
-      <div className="flex flex-wrap items-center gap-2.5">
-        <div className="relative flex-1 min-w-[200px] max-w-xs">
-          <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-          <input
-            className="w-full pl-8 pr-3 py-2 text-sm border border-surface-border rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-blue/30"
-            placeholder="Search templates…"
-            value={search}
-            onChange={e => setSearch(e.target.value)}
-          />
-          {search && (
-            <button onClick={() => setSearch('')} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600">
-              <X size={13} />
+      {/* KPI line — SMS/WA tabs only */}
+      {isProviderTab && (
+        <div className="flex items-center gap-2 text-xs">
+          <span className="text-gray-500">{approvedCount} approved</span>
+          <span className="text-gray-300">·</span>
+          <button
+            onClick={() => setFilterNotMapped(f => !f)}
+            className={`font-medium underline underline-offset-2 transition-colors ${
+              filterNotMapped ? 'text-amber-600' : 'text-gray-500 hover:text-amber-600'
+            }`}
+          >
+            {notMappedCount} not mapped
+          </button>
+          {filterNotMapped && (
+            <button
+              onClick={() => setFilterNotMapped(false)}
+              className="text-gray-400 hover:text-gray-600"
+              title="Clear filter"
+            >
+              <X size={11} />
             </button>
           )}
         </div>
+      )}
 
-        <select
-          className="border border-surface-border rounded-lg px-3 py-2 text-sm focus:outline-none"
-          value={filterChannel}
-          onChange={e => setFilterChannel(e.target.value)}
-        >
-          <option value="All">All Channels</option>
-          {CHANNELS.map(c => <option key={c}>{c}</option>)}
-        </select>
-
-        <select
-          className="border border-surface-border rounded-lg px-3 py-2 text-sm focus:outline-none"
-          value={filterType}
-          onChange={e => setFilterType(e.target.value)}
-        >
-          <option value="All">All Types</option>
-          {TYPES.map(t => <option key={t}>{t}</option>)}
-        </select>
-
-        <span className="text-xs text-gray-400 ml-auto">
-          {filtered.length} of {templates.length} templates
-        </span>
-      </div>
+      {/* Gray info line — SMS/WA tabs only */}
+      {isProviderTab && (
+        <div className="flex items-center gap-1.5 text-xs text-gray-400">
+          <Info size={12} className="shrink-0" />
+          <span>
+            {activeChannel} templates are read-only, synced from the provider.
+            Use <strong className="font-medium text-gray-500">Map to Event</strong> to link a template to a notification trigger.
+          </span>
+        </div>
+      )}
 
       {/* Table */}
       <div className="bg-white rounded-xl border border-surface-border shadow-card overflow-hidden">
         <table className="w-full text-sm">
           <thead>
             <tr className="bg-gray-50/80 border-b border-surface-border">
-              <th className="text-left px-5 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wide">Name / Event</th>
-              <th className="text-left px-4 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wide">Channel</th>
-              <th className="text-left px-4 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wide">Type / Status</th>
+              <th className="text-left px-5 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wide">Template</th>
+              <th className="text-left px-4 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wide">Type</th>
+              {isProviderTab && (
+                <th className="text-left px-4 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wide">Status</th>
+              )}
               <th className="text-left px-4 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wide">Preview</th>
               <th className="px-4 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wide text-center">Active</th>
               <th className="px-4 py-3" />
@@ -590,136 +691,119 @@ export default function MessageTemplates() {
           <tbody className="divide-y divide-surface-border">
             {filtered.length === 0 && (
               <tr>
-                <td colSpan={6} className="px-5 py-10 text-center text-sm text-gray-400">
-                  No templates match your filters.
+                <td colSpan={isProviderTab ? 6 : 5} className="px-5 py-12 text-center text-sm text-gray-400">
+                  {search || filterType !== 'All' || filterNotMapped
+                    ? 'No templates match your filters.'
+                    : activeChannel === 'Email'
+                      ? 'No email templates yet. Click New Template to create one.'
+                      : `No ${activeChannel} templates yet. Click Sync from Provider.`
+                  }
                 </td>
               </tr>
             )}
-            {filtered.map(t => {
-              const ChanIcon  = CHANNEL_ICON[t.channel]
-              const isProvider = t.source === 'provider'
-              const eventLabel = !t.eventKey
-                ? null
-                : t.eventKey === 'custom'
-                  ? 'Custom (Broadcast)'
-                  : (EVENT_META[t.eventKey]?.name ?? t.eventKey)
+            {filtered.map(t => (
+              <tr key={t.id} className="hover:bg-gray-50/50 transition-colors">
+                {/* Template name + sub-label */}
+                <td className="px-5 py-3.5">
+                  <p className="font-medium text-gray-800 leading-tight">{t.name}</p>
+                  {activeChannel === 'Email'
+                    ? t.subject && (
+                        <p className="text-xs text-gray-400 mt-0.5 truncate max-w-[260px]">{t.subject}</p>
+                      )
+                    : t.providerTemplateId && (
+                        <p className="text-[11px] font-mono text-gray-400 mt-0.5 truncate max-w-[200px]">{t.providerTemplateId}</p>
+                      )
+                  }
+                </td>
 
-              return (
-                <tr key={t.id} className="hover:bg-gray-50/50 transition-colors">
-                  {/* Name / Event */}
-                  <td className="px-5 py-3.5">
-                    <p className="font-medium text-gray-800 leading-tight">{t.name}</p>
-                    <div className="flex items-center gap-1.5 mt-0.5 flex-wrap">
-                      {eventLabel ? (
-                        <p className="text-xs text-gray-400">{eventLabel}</p>
-                      ) : (
-                        <span className="inline-flex items-center gap-1 text-[11px] font-semibold px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200 text-amber-700">
-                          <AlertCircle size={10} />
-                          Not mapped
-                        </span>
-                      )}
-                    </div>
-                  </td>
+                {/* Type */}
+                <td className="px-4 py-3.5">
+                  <span className={`inline-flex items-center text-xs font-medium px-2.5 py-1 rounded-full border ${TYPE_COLOR[t.messageType]}`}>
+                    {t.messageType}
+                  </span>
+                </td>
 
-                  {/* Channel */}
+                {/* Status — provider tabs only */}
+                {isProviderTab && (
                   <td className="px-4 py-3.5">
-                    <span className={`inline-flex items-center gap-1.5 text-xs font-medium px-2.5 py-1 rounded-full border ${CHANNEL_COLOR[t.channel]}`}>
-                      <ChanIcon size={11} />
-                      {t.channel}
-                    </span>
-                    {isProvider && (
-                      <div className="mt-1.5 space-y-0.5">
-                        <span className="inline-flex items-center gap-1 text-[10px] font-medium px-1.5 py-0.5 rounded bg-gray-100 text-gray-500 border border-gray-200">
-                          Synced from provider
-                        </span>
-                        {t.providerTemplateId && (
-                          <p className="text-[10px] font-mono text-gray-400 mt-0.5">{t.providerTemplateId}</p>
-                        )}
-                      </div>
+                    {!t.eventKey ? (
+                      <span className="inline-flex items-center gap-1 text-xs font-semibold px-2 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-amber-700">
+                        <AlertCircle size={10} />
+                        Not mapped
+                      </span>
+                    ) : t.approvalStatus ? (
+                      <span className={`inline-flex items-center text-xs font-semibold px-2 py-0.5 rounded-full border ${APPROVAL_COLOR[t.approvalStatus] ?? 'bg-gray-50 border-gray-200 text-gray-500'}`}>
+                        {t.approvalStatus}
+                      </span>
+                    ) : null}
+                  </td>
+                )}
+
+                {/* Preview chips */}
+                <td className="px-4 py-3.5">
+                  <PreviewCell body={t.body} />
+                </td>
+
+                {/* Active toggle */}
+                <td className="px-4 py-3.5 text-center">
+                  <button
+                    onClick={() => toggleTemplate(t.id)}
+                    className="inline-flex"
+                    title={t.active ? 'Disable' : 'Enable'}
+                  >
+                    {t.active
+                      ? <ToggleRight size={22} className="text-brand-blue" />
+                      : <ToggleLeft  size={22} className="text-gray-300" />
+                    }
+                  </button>
+                </td>
+
+                {/* Actions */}
+                <td className="px-4 py-3.5">
+                  <div className="flex items-center justify-end gap-0.5">
+                    {isProviderTab ? (
+                      <>
+                        <button
+                          onClick={() => setViewTemplate(t)}
+                          className="group flex items-center gap-1 px-2 py-1.5 rounded-lg hover:bg-gray-100 text-gray-400 hover:text-gray-600 transition-all"
+                          title="View"
+                        >
+                          <Eye size={14} />
+                          <span className="text-xs font-medium max-w-0 overflow-hidden group-hover:max-w-xs transition-all duration-150 whitespace-nowrap">View</span>
+                        </button>
+                        <button
+                          onClick={() => setMapTemplate(t)}
+                          className="group flex items-center gap-1 px-2 py-1.5 rounded-lg hover:bg-blue-50 text-gray-400 hover:text-brand-blue transition-all"
+                          title="Map to Event"
+                        >
+                          <MapPin size={14} />
+                          <span className="text-xs font-medium max-w-0 overflow-hidden group-hover:max-w-xs transition-all duration-150 whitespace-nowrap">Map</span>
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <button
+                          onClick={() => openEdit(t)}
+                          className="group flex items-center gap-1 px-2 py-1.5 rounded-lg hover:bg-gray-100 text-gray-400 hover:text-gray-600 transition-all"
+                          title="Edit"
+                        >
+                          <Edit2 size={14} />
+                          <span className="text-xs font-medium max-w-0 overflow-hidden group-hover:max-w-xs transition-all duration-150 whitespace-nowrap">Edit</span>
+                        </button>
+                        <button
+                          onClick={() => setDeleteId(t.id)}
+                          className="group flex items-center gap-1 px-2 py-1.5 rounded-lg hover:bg-red-50 text-gray-400 hover:text-red-500 transition-all"
+                          title="Delete"
+                        >
+                          <Trash2 size={14} />
+                          <span className="text-xs font-medium max-w-0 overflow-hidden group-hover:max-w-xs transition-all duration-150 whitespace-nowrap">Delete</span>
+                        </button>
+                      </>
                     )}
-                  </td>
-
-                  {/* Type / Approval Status */}
-                  <td className="px-4 py-3.5">
-                    <span className={`inline-flex items-center text-xs font-medium px-2.5 py-1 rounded-full border ${TYPE_COLOR[t.messageType]}`}>
-                      {t.messageType}
-                    </span>
-                    {isProvider && t.approvalStatus && (
-                      <div className="mt-1.5">
-                        <span className={`inline-flex items-center text-[11px] font-semibold px-2 py-0.5 rounded-full border ${APPROVAL_COLOR[t.approvalStatus] ?? 'bg-gray-50 border-gray-200 text-gray-500'}`}>
-                          {t.approvalStatus}
-                        </span>
-                        {t.lastSyncedAt && (
-                          <p className="text-[10px] text-gray-400 mt-0.5">Last synced {fmtDateTime(t.lastSyncedAt)}</p>
-                        )}
-                      </div>
-                    )}
-                  </td>
-
-                  {/* Preview */}
-                  <td className="px-4 py-3.5 max-w-[280px]">
-                    <p className="text-xs text-gray-500 truncate leading-relaxed">
-                      {t.body.slice(0, 90)}{t.body.length > 90 ? '…' : ''}
-                    </p>
-                  </td>
-
-                  {/* Active toggle */}
-                  <td className="px-4 py-3.5 text-center">
-                    <button
-                      onClick={() => toggleTemplate(t.id)}
-                      className="inline-flex"
-                      title={t.active ? 'Disable' : 'Enable'}
-                    >
-                      {t.active
-                        ? <ToggleRight size={22} className="text-brand-blue" />
-                        : <ToggleLeft  size={22} className="text-gray-300" />
-                      }
-                    </button>
-                  </td>
-
-                  {/* Actions */}
-                  <td className="px-4 py-3.5 text-right">
-                    <div className="flex items-center justify-end gap-1">
-                      {isProvider ? (
-                        <>
-                          <button
-                            onClick={() => setViewTemplate(t)}
-                            className="p-1.5 rounded-lg hover:bg-gray-100 text-gray-400 hover:text-gray-600 transition-colors"
-                            title="View"
-                          >
-                            <Eye size={14} />
-                          </button>
-                          <button
-                            onClick={() => setMapTemplate(t)}
-                            className="p-1.5 rounded-lg hover:bg-blue-50 text-gray-400 hover:text-brand-blue transition-colors"
-                            title="Map to Event"
-                          >
-                            <MapPin size={14} />
-                          </button>
-                        </>
-                      ) : (
-                        <>
-                          <button
-                            onClick={() => openEdit(t)}
-                            className="p-1.5 rounded-lg hover:bg-gray-100 text-gray-400 hover:text-gray-600 transition-colors"
-                            title="Edit"
-                          >
-                            <Edit2 size={14} />
-                          </button>
-                          <button
-                            onClick={() => setDeleteId(t.id)}
-                            className="p-1.5 rounded-lg hover:bg-red-50 text-gray-400 hover:text-red-500 transition-colors"
-                            title="Delete"
-                          >
-                            <Trash2 size={14} />
-                          </button>
-                        </>
-                      )}
-                    </div>
-                  </td>
-                </tr>
-              )
-            })}
+                  </div>
+                </td>
+              </tr>
+            ))}
           </tbody>
         </table>
       </div>
