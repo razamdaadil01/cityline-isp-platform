@@ -5303,23 +5303,6 @@ export default function CustomerDetail() {
               <div className="flex flex-wrap items-center gap-2 mb-1">
                 <h1 className="text-xl font-bold text-gray-900">{customer.name}</h1>
                 <Badge variant={statusCfg.variant} dot>{statusCfg.label}</Badge>
-                <button
-                  onClick={() => { setDndDraftReason(''); setDndModalOpen(true) }}
-                  title={customer.dnd?.enabled
-                    ? `Enabled since ${customer.dnd.since} · ${customer.dnd.reason}`
-                    : 'Promotional messages are allowed'}
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold border transition-colors ${
-                    customer.dnd?.enabled
-                      ? 'bg-red-100 text-red-700 border-red-200 hover:bg-red-200'
-                      : 'bg-gray-100 text-gray-500 border-gray-200 hover:bg-gray-200'
-                  }`}
-                >
-                  <BellOff size={11} />
-                  <span>{customer.dnd?.enabled ? 'DND On' : 'DND Off'}</span>
-                  <span className={`relative w-7 h-3.5 rounded-full transition-colors ${customer.dnd?.enabled ? 'bg-red-400' : 'bg-gray-300'}`}>
-                    <span className={`absolute top-0.5 left-0.5 w-2.5 h-2.5 bg-white rounded-full shadow transition-transform duration-150 ${customer.dnd?.enabled ? 'translate-x-3.5' : 'translate-x-0'}`} />
-                  </span>
-                </button>
                 {customer.billingType && customer.billingType !== 'Prepaid' && (
                   <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold border ${
                     customer.billingType === 'Postpaid'
@@ -5418,6 +5401,23 @@ export default function CustomerDetail() {
             <Button variant="secondary" size="sm" icon={<MessageSquare size={13} />} onClick={() => setMsgModalOpen(true)}>
               Send Message
             </Button>
+            <button
+              onClick={() => { setDndDraftReason(''); setDndModalOpen(true) }}
+              title={customer.dnd?.enabled
+                ? `Enabled since ${customer.dnd.since} · ${customer.dnd.reason}`
+                : 'Promotional messages are allowed'}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
+                customer.dnd?.enabled
+                  ? 'bg-red-50 text-red-700 border-red-300 hover:bg-red-100'
+                  : 'bg-white text-gray-600 border-surface-border hover:bg-gray-50'
+              }`}
+            >
+              <BellOff size={13} />
+              <span>{customer.dnd?.enabled ? 'DND On' : 'DND Off'}</span>
+              <span className={`relative w-7 h-3.5 rounded-full transition-colors ${customer.dnd?.enabled ? 'bg-red-400' : 'bg-gray-300'}`}>
+                <span className={`absolute top-0.5 left-0.5 w-2.5 h-2.5 bg-white rounded-full shadow transition-transform duration-150 ${customer.dnd?.enabled ? 'translate-x-3.5' : 'translate-x-0'}`} />
+              </span>
+            </button>
             {!isTerminated && (
               <Button
                 variant="orange" size="sm" icon={<Ban size={13} />}
