@@ -257,13 +257,14 @@ export function computeAchievement(execName, plan) {
   const { start, end } = getPeriodWindow(plan.periodType, plan.periodStart)
   const inWin = d => d != null && d >= start && d <= end
 
+  const myCustomers = getAllCustomers().filter(c => c.salesExecutive === execName)
+  // leadsWon = customers activated in this period — matches computeSalesIncentive.activated
+  const leadsWon = myCustomers.filter(c => inWin(c.activationDate ? new Date(c.activationDate) : null)).length
+
   const leads = getLeads().filter(l => l.salesExecutive === execName)
-  const leadsWon = leads.filter(l => l.stage === 'Won' && inWin(l.createdAt ? new Date(l.createdAt) : null)).length
   const leadsCreated = leads.filter(l => inWin(l.createdAt ? new Date(l.createdAt) : null)).length
 
-  const myCustomerIds = new Set(
-    getAllCustomers().filter(c => c.salesExecutive === execName).map(c => c.id)
-  )
+  const myCustomerIds = new Set(myCustomers.map(c => c.id))
   const revenueCollected = getPayments()
     .filter(p => myCustomerIds.has(p.customerId) && inWin(parsePayDate(p.paymentDate)))
     .reduce((s, p) => s + (p.paid || p.total || 0), 0)

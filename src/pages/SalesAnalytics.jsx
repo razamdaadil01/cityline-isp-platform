@@ -10,6 +10,8 @@ import {
   getPlans, getPlansForPeriod, subscribePlans,
   getUserTargets, computeAchievement, formatPlanPeriod, getPeriodWindow,
 } from '../data/salesTargetsStore'
+import { getAllCustomers } from '../data/customersData'
+import { getPayments } from '../data/paymentsStore'
 import { computeSalesIncentive } from '../utils/incentiveCalc'
 import Modal from '../components/ui/Modal'
 import {
@@ -329,9 +331,6 @@ function OwnerView() {
             <thead>
               <tr className="text-left border-b border-surface-border">
                 <th className="pb-2.5 pt-3 text-xs font-semibold text-gray-500 uppercase tracking-wide px-4 whitespace-nowrap">Salesperson</th>
-                <th className="pb-2.5 pt-3 text-xs font-semibold text-gray-500 uppercase tracking-wide pr-4 whitespace-nowrap">Target</th>
-                <th className="pb-2.5 pt-3 text-xs font-semibold text-gray-500 uppercase tracking-wide pr-4 whitespace-nowrap">Achieved</th>
-                <th className="pb-2.5 pt-3 text-xs font-semibold text-gray-500 uppercase tracking-wide pr-4 whitespace-nowrap">% Achieved</th>
                 {enabledMetricKeys.map(k => (
                   <th key={k} className="pb-2.5 pt-3 text-xs font-semibold text-purple-600 uppercase tracking-wide pr-4 whitespace-nowrap">
                     {METRIC_DISPLAY[k]?.label ?? k}
@@ -345,15 +344,6 @@ function OwnerView() {
               {teamRows.map(row => (
                 <tr key={row.exec} className="hover:bg-gray-50/50 transition-colors cursor-pointer" onClick={() => setDetailExec(row.exec)}>
                   <td className="py-2.5 pl-4 pr-4 font-semibold text-gray-800">{row.exec}</td>
-                  <td className="py-2.5 pr-4 text-gray-600">{row.target}</td>
-                  <td className="py-2.5 pr-4 text-emerald-700 font-medium">{row.achieved}</td>
-                  <td className="py-2.5 pr-4">
-                    <span className={`inline-block px-2 py-0.5 rounded-full text-[11px] font-bold ${
-                      row.pct >= 100 ? 'bg-emerald-100 text-emerald-700'
-                      : row.pct >= 60 ? 'bg-blue-100 text-blue-700'
-                      : 'bg-amber-100 text-amber-700'
-                    }`}>{row.pct}%</span>
-                  </td>
                   {enabledMetricKeys.map(k => {
                     const achVal = row.ach ? row.ach[k] : 0
                     const tgtVal = row.planTargets ? row.planTargets[k] : null
@@ -382,16 +372,6 @@ function OwnerView() {
             <tfoot>
               <tr className="border-t-2 border-surface-border bg-gray-50/50">
                 <td className="py-2.5 pl-4 pr-4 font-bold text-gray-700">Team Total</td>
-                <td className="py-2.5 pr-4 font-bold text-gray-700">{teamRows.reduce((s, r) => s + r.target, 0)}</td>
-                <td className="py-2.5 pr-4 font-bold text-emerald-700">{teamRows.reduce((s, r) => s + r.achieved, 0)}</td>
-                <td className="py-2.5 pr-4">
-                  {(() => {
-                    const tt = teamRows.reduce((s, r) => s + r.target, 0)
-                    const ta = teamRows.reduce((s, r) => s + r.achieved, 0)
-                    const p = tt > 0 ? Math.round((ta / tt) * 100) : 0
-                    return <span className={`inline-block px-2 py-0.5 rounded-full text-[11px] font-bold ${p >= 100 ? 'bg-emerald-100 text-emerald-700' : p >= 60 ? 'bg-blue-100 text-blue-700' : 'bg-amber-100 text-amber-700'}`}>{p}%</span>
-                  })()}
-                </td>
                 {enabledMetricKeys.map(k => {
                   const total = teamRows.reduce((s, r) => s + (r.ach ? r.ach[k] : 0), 0)
                   return <td key={k} className="py-2.5 pr-4 font-bold text-purple-700">{METRIC_DISPLAY[k]?.fmt(total) ?? total}</td>
@@ -405,65 +385,134 @@ function OwnerView() {
       </div>
 
       {/* Detail modal */}
-      <Modal isOpen={!!detailExec} onClose={() => setDetailExec(null)} title={`${detailExec} — ${_formatPeriod(period)}`} size="lg">
+      <Modal isOpen={!!detailExec} onClose={() => setDetailExec(null)}
+        title={`${detailExec}${selectedPlan ? ` — ${formatPlanPeriod(selectedPlan)}` : ''}`} size="lg">
         {detailInc && (
-          <div className="space-y-4 p-1">
-            <div className="grid grid-cols-3 gap-3 text-center">
-              <div className="bg-gray-50 rounded-xl p-3">
-                <p className="text-xl font-bold text-gray-900">{detailInc.activated}</p>
-                <p className="text-xs text-gray-500">Connections</p>
-              </div>
+          <div className="space-y-5 p-1">
+            {/* Earned / Pending summary */}
+            <div className="grid grid-cols-2 gap-3 text-center">
               <div className="bg-emerald-50 rounded-xl p-3">
                 <p className="text-xl font-bold text-emerald-700">₹{detailInc.earnedAmount.toLocaleString()}</p>
-                <p className="text-xs text-gray-500">Earned</p>
+                <p className="text-xs text-gray-500">Incentive Earned</p>
               </div>
               <div className="bg-amber-50 rounded-xl p-3">
                 <p className="text-xl font-bold text-amber-700">₹{detailInc.pendingAmount.toLocaleString()}</p>
-                <p className="text-xs text-gray-500">Pending</p>
+                <p className="text-xs text-gray-500">Incentive Pending</p>
               </div>
             </div>
-            <div className="border border-gray-200 rounded-lg overflow-hidden">
-              <table className="w-full text-sm">
-                <thead className="bg-gray-50 border-b border-gray-100">
-                  <tr>
-                    <th className="px-3 py-2 text-left text-xs font-semibold text-gray-500">Customer</th>
-                    <th className="px-3 py-2 text-left text-xs font-semibold text-gray-500">Type</th>
-                    <th className="px-3 py-2 text-left text-xs font-semibold text-gray-500">Activated</th>
-                    <th className="px-3 py-2 text-left text-xs font-semibold text-gray-500">First Payment</th>
-                    <th className="px-3 py-2 text-right text-xs font-semibold text-gray-500">Amount</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {detailInc.rows.length === 0 && (
-                    <tr><td colSpan={5} className="px-3 py-6 text-center text-gray-400">No activations this month.</td></tr>
-                  )}
-                  {detailInc.rows.map(r => (
-                    <tr key={r.customerId} className="border-b border-gray-100">
-                      <td className="px-3 py-2.5">
-                        <p className="font-medium text-gray-900">{r.customer}</p>
-                        <p className="text-xs text-gray-400 font-mono">{r.customerId}</p>
-                      </td>
-                      <td className="px-3 py-2.5">
-                        <span className={`inline-flex items-center px-2 py-0.5 rounded text-xs font-medium ${r.type === 'Corporate' ? 'bg-purple-100 text-purple-700' : 'bg-blue-100 text-blue-700'}`}>
-                          {r.type}
-                        </span>
-                      </td>
-                      <td className="px-3 py-2.5 text-gray-600 text-xs">{r.activationDate}</td>
-                      <td className="px-3 py-2.5 text-xs">
-                        {r.firstPaymentDate
-                          ? <span className="text-emerald-700 font-semibold">{r.firstPaymentDate}</span>
-                          : <span className="text-amber-600">Pending</span>}
-                      </td>
-                      <td className="px-3 py-2.5 text-right">
-                        <span className={`font-bold text-sm ${r.earned ? 'text-emerald-700' : 'text-amber-600'}`}>
-                          ₹{r.amount.toLocaleString()}
-                        </span>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+
+            {/* Plan metric achievement */}
+            {selectedPlan && (() => {
+              const ach = computeAchievement(detailExec, selectedPlan)
+              const tgt = getUserTargets(detailExec, refDate).find(t => t.plan.id === selectedPlan.id) ?? null
+              const enabledKeys = Object.entries(selectedPlan.metrics).filter(([, m]) => m.enabled).map(([k]) => k)
+              if (enabledKeys.length === 0) return null
+              return (
+                <div className="space-y-2">
+                  <p className="text-xs font-bold text-gray-500 uppercase tracking-wide">Target vs Achievement</p>
+                  <div className={`grid gap-3 grid-cols-${Math.min(enabledKeys.length, 3)}`}>
+                    {enabledKeys.map(k => {
+                      const achVal = ach[k] ?? 0
+                      const tgtVal = tgt ? tgt[k] : null
+                      const pct = tgtVal > 0 ? Math.min(100, Math.round((achVal / tgtVal) * 100)) : 0
+                      const display = METRIC_DISPLAY[k] ?? { label: k, fmt: v => v }
+                      return (
+                        <div key={k} className="bg-gray-50 rounded-lg p-3 space-y-1.5">
+                          <p className="text-[11px] text-gray-500 font-semibold uppercase tracking-wide">{display.label}</p>
+                          <p className="text-xl font-bold text-gray-900">{display.fmt(achVal)}</p>
+                          {tgtVal != null && (
+                            <>
+                              <div className="h-1.5 bg-gray-200 rounded-full overflow-hidden">
+                                <div className="h-full rounded-full" style={{ width: `${pct}%`, backgroundColor: pct >= 80 ? '#10b981' : pct >= 50 ? BLUE : ORANGE }} />
+                              </div>
+                              <p className="text-[11px] text-gray-400">{pct}% of {display.fmt(tgtVal)}</p>
+                            </>
+                          )}
+                        </div>
+                      )
+                    })}
+                  </div>
+                </div>
+              )
+            })()}
+
+            {/* Leads won list */}
+            {selectedPlan && (() => {
+              const { start, end } = getPeriodWindow(selectedPlan.periodType, selectedPlan.periodStart)
+              const inWin = d => d != null && d >= start && d <= end
+              const wonList = getAllCustomers()
+                .filter(c => c.salesExecutive === detailExec && inWin(c.activationDate ? new Date(c.activationDate) : null))
+              if (wonList.length === 0) return null
+              return (
+                <div>
+                  <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-2">Leads Won ({wonList.length})</p>
+                  <div className="border border-gray-200 rounded-lg overflow-hidden">
+                    <table className="w-full text-xs">
+                      <thead className="bg-gray-50 border-b border-gray-100">
+                        <tr>
+                          <th className="px-3 py-2 text-left font-semibold text-gray-500">Customer ID</th>
+                          <th className="px-3 py-2 text-left font-semibold text-gray-500">Customer</th>
+                          <th className="px-3 py-2 text-left font-semibold text-gray-500">Date</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-gray-100">
+                        {wonList.map(c => (
+                          <tr key={c.id}>
+                            <td className="px-3 py-2 font-mono text-gray-500">{c.id}</td>
+                            <td className="px-3 py-2 font-medium text-gray-900">{c.name}</td>
+                            <td className="px-3 py-2 text-gray-600">{c.activationDate ?? '—'}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )
+            })()}
+
+            {/* Payments counted list */}
+            {selectedPlan && (() => {
+              const { start, end } = getPeriodWindow(selectedPlan.periodType, selectedPlan.periodStart)
+              const parseDate = str => {
+                if (!str) return null
+                const p = str.split('-').map(Number)
+                if (p.length !== 3) return null
+                return p[0] > 999 ? new Date(p[0], p[1]-1, p[2]) : new Date(p[2], p[1]-1, p[0])
+              }
+              const inWin = d => d != null && d >= start && d <= end
+              const myCustomers = getAllCustomers().filter(c => c.salesExecutive === detailExec)
+              const myCustomerIds = new Set(myCustomers.map(c => c.id))
+              const customerMap = Object.fromEntries(myCustomers.map(c => [c.id, c.name]))
+              const pmts = getPayments().filter(p => myCustomerIds.has(p.customerId) && inWin(parseDate(p.paymentDate)))
+              if (pmts.length === 0) return null
+              return (
+                <div>
+                  <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-2">Payments Counted ({pmts.length})</p>
+                  <div className="border border-gray-200 rounded-lg overflow-hidden">
+                    <table className="w-full text-xs">
+                      <thead className="bg-gray-50 border-b border-gray-100">
+                        <tr>
+                          <th className="px-3 py-2 text-left font-semibold text-gray-500">Receipt</th>
+                          <th className="px-3 py-2 text-left font-semibold text-gray-500">Customer</th>
+                          <th className="px-3 py-2 text-right font-semibold text-gray-500">Amount</th>
+                          <th className="px-3 py-2 text-left font-semibold text-gray-500">Date</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-gray-100">
+                        {pmts.map(p => (
+                          <tr key={p.id}>
+                            <td className="px-3 py-2 font-mono text-gray-500">{p.receiptNo ?? p.id}</td>
+                            <td className="px-3 py-2 font-medium text-gray-900">{customerMap[p.customerId] ?? p.customerId}</td>
+                            <td className="px-3 py-2 text-right font-semibold text-emerald-700">₹{(p.paid || p.total || 0).toLocaleString()}</td>
+                            <td className="px-3 py-2 text-gray-600">{p.paymentDate ?? '—'}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )
+            })()}
           </div>
         )}
       </Modal>
@@ -569,7 +618,7 @@ function ManagerView() {
   )
 }
 
-function ExecView() {
+function ExecView({ execName = CURRENT_USER }) {
   const today = new Date()
   const period = _currentPeriod()
   const [targets, setTargets] = useState(() => { ensureMonth(period); return getSalesTargets() })
@@ -578,14 +627,14 @@ function ExecView() {
   useEffect(() => subscribeSalesTargets(setTargets), [])
   useEffect(() => subscribePlans(setPlans), [])
 
-  const inc = computeSalesIncentive(CURRENT_USER, period)
+  const inc = computeSalesIncentive(execName, period)
 
   // Per-plan cards
   const activePlanCards = getPlansForPeriod(today).map(plan => {
-    const ach = computeAchievement(CURRENT_USER, plan)
+    const ach = computeAchievement(execName, plan)
     const { end } = getPeriodWindow(plan.periodType, plan.periodStart)
     const daysLeft = Math.max(0, Math.ceil((end - today) / (1000 * 60 * 60 * 24)))
-    const userTgt = getUserTargets(CURRENT_USER, today).find(t => t.plan.id === plan.id) ?? {}
+    const userTgt = getUserTargets(execName, today).find(t => t.plan.id === plan.id) ?? {}
     const enabledMetrics = Object.entries(plan.metrics).filter(([, m]) => m.enabled).map(([k]) => k)
     return { plan, ach, daysLeft, userTgt, enabledMetrics }
   })
@@ -770,6 +819,7 @@ export default function SalesAnalytics() {
     })
   }
   const [salesPerm, setSalesPerm] = useState(getSalesPermission)
+  const [viewAsExec, setViewAsExec] = useState(null)
 
   useEffect(() => subscribeSalesPermission(setSalesPerm), [])
 
@@ -820,19 +870,36 @@ export default function SalesAnalytics() {
 
         {/* Role toggle — hidden when view_my is active */}
         {!viewMy && (
-          <div className="flex items-center gap-1 bg-gray-100 p-1 rounded-xl w-fit shadow-sm">
-            {ROLES.map(r => (
-              <button
-                key={r.key}
-                onClick={() => setRole(r.key)}
-                style={role === r.key ? { backgroundColor: ROLE_BG[r.key], color: '#fff' } : {}}
-                className={`px-5 py-2 rounded-lg text-sm font-semibold transition-all ${
-                  role === r.key ? 'shadow-sm' : 'text-gray-600 hover:bg-white/60'
-                }`}
-              >
-                {r.label}
-              </button>
-            ))}
+          <div className="flex items-center gap-3 flex-wrap">
+            <div className="flex items-center gap-1 bg-gray-100 p-1 rounded-xl w-fit shadow-sm">
+              {ROLES.map(r => (
+                <button
+                  key={r.key}
+                  onClick={() => setRole(r.key)}
+                  style={role === r.key ? { backgroundColor: ROLE_BG[r.key], color: '#fff' } : {}}
+                  className={`px-5 py-2 rounded-lg text-sm font-semibold transition-all ${
+                    role === r.key ? 'shadow-sm' : 'text-gray-600 hover:bg-white/60'
+                  }`}
+                >
+                  {r.label}
+                </button>
+              ))}
+            </div>
+            {role === 'exec' && (
+              <div className="flex items-center gap-2">
+                <span className="text-xs text-gray-500 font-medium">View as:</span>
+                <select
+                  value={viewAsExec ?? ''}
+                  onChange={e => setViewAsExec(e.target.value || null)}
+                  className="border border-gray-200 rounded-lg px-2.5 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-[#0A8DCD]/30 bg-white"
+                >
+                  <option value="">— Myself ({CURRENT_USER}) —</option>
+                  {SALES_TEAM.filter(n => n !== CURRENT_USER).map(n => (
+                    <option key={n} value={n}>{n}</option>
+                  ))}
+                </select>
+              </div>
+            )}
           </div>
         )}
       </div>
@@ -841,7 +908,7 @@ export default function SalesAnalytics() {
       <div className="flex-1 overflow-y-auto px-6 pb-6">
         {activeRole === 'owner'   && <OwnerView />}
         {activeRole === 'manager' && <ManagerView />}
-        {activeRole === 'exec'    && <ExecView />}
+        {activeRole === 'exec'    && <ExecView execName={viewMy ? CURRENT_USER : (viewAsExec ?? CURRENT_USER)} />}
       </div>
     </div>
   )
