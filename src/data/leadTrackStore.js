@@ -56,3 +56,7 @@ export function getPortalSession(sessionId) {
 export function getLeadPortalInfo(leadId) {
   return _leadPortalInfo.get(leadId) ?? null
 }
+
+export function clearPortalSession(sessionId) {
+  _portalSessions.delete(sessionId)
+}
