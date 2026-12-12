@@ -136,6 +136,7 @@ import MessageTemplates from './pages/MessageTemplates'
 import BroadcastHistory from './pages/BroadcastHistory'
 import MessageLog from './pages/MessageLog'
 import AutomationRules from './pages/AutomationRules'
+import AutomationRuleBuilder from './pages/AutomationRuleBuilder'
 import Tasks from './pages/Tasks'
 import TaskDetail from './pages/TaskDetail'
 import DocumentTemplates from './pages/DocumentTemplates'
@@ -346,6 +347,8 @@ export default function App() {
           <Route path="/broadcasts" element={<BroadcastHistory />} />
           <Route path="/messages" element={<MessageLog />} />
           <Route path="/automation-rules" element={<AutomationRules />} />
+          <Route path="/automation-rules/new" element={<AutomationRuleBuilder />} />
+          <Route path="/automation-rules/:id" element={<AutomationRuleBuilder />} />
           <Route path="/form-templates" element={<Navigate to="/settings/document-templates" replace />} />
           <Route path="/settings/document-templates" element={<DocumentTemplates />} />
           <Route path="/settings/document-templates/:id" element={<DocumentTemplateEditor />} />
