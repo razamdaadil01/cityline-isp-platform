@@ -20,11 +20,11 @@ let _rules = [
   {
     id: 'AR-002',
     name: 'Overdue reminder – 3 days after due date',
-    description: 'Send SMS when a customer is 3 days past their due date.',
+    description: 'Send SMS when a customer invoice is 3 days past its due date.',
     active: true,
-    module: 'Customer',
+    module: 'Invoice',
     _legacyEventKey: 'paymentOverdue3',
-    trigger: { type: 'date', dateField: 'expiry', offsetDays: 3, direction: 'after', eventKey: '', schedule: { frequency: 'daily', time: '09:00', weekday: 'Monday' } },
+    trigger: { type: 'date', dateField: 'dueDate', offsetDays: 3, direction: 'after', eventKey: '', schedule: { frequency: 'daily', time: '09:00', weekday: 'Monday' } },
     conditions: { match: 'all', rules: [] },
     actions: [
       { id: 'a1', type: 'sendMessage', channel: 'SMS', templateId: null },
@@ -34,11 +34,11 @@ let _rules = [
   {
     id: 'AR-003',
     name: 'Overdue reminder – 7 days after due date',
-    description: 'Send SMS, WhatsApp and email when 7 days overdue.',
+    description: 'Send SMS, WhatsApp and email when invoice is 7 days overdue.',
     active: true,
-    module: 'Customer',
+    module: 'Invoice',
     _legacyEventKey: 'paymentOverdue7',
-    trigger: { type: 'date', dateField: 'expiry', offsetDays: 7, direction: 'after', eventKey: '', schedule: { frequency: 'daily', time: '09:00', weekday: 'Monday' } },
+    trigger: { type: 'date', dateField: 'dueDate', offsetDays: 7, direction: 'after', eventKey: '', schedule: { frequency: 'daily', time: '09:00', weekday: 'Monday' } },
     conditions: { match: 'all', rules: [] },
     actions: [
       { id: 'a1', type: 'sendMessage', channel: 'SMS',      templateId: null },

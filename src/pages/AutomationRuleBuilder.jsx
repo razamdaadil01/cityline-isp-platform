@@ -3,19 +3,76 @@ import { useParams, useNavigate, Link } from 'react-router-dom'
 import {
   ArrowLeft, Plus, ChevronUp, ChevronDown, X, Trash2,
   Mail, Ticket, CheckSquare, Clock, PenLine, UserCheck, BellRing,
-  Zap, Calendar, AlarmClock,
+  Zap, Calendar, AlarmClock, CheckCircle2, AlertTriangle,
 } from 'lucide-react'
 import Button from '../components/ui/Button'
 import { FormField, Input, Select } from '../components/ui/FormInputs'
 import {
   getAutomationRules, addAutomationRule, updateAutomationRule,
 } from '../data/automationRulesStore'
+import { getRunsByRule } from '../data/automationRunsStore'
 import {
   MODULE_LIST, MODULE_COLORS, DATE_FIELDS_BY_MODULE, EVENT_KEYS_BY_MODULE,
   FIELDS_BY_MODULE, OPERATORS_BY_TYPE, ACTION_TYPES,
 } from '../data/automationFields'
 import { getActiveUsers } from '../data/userStore'
 import { getCategorySubcategories } from '../data/ticketsStore'
+
+function relativeTime(iso) {
+  if (!iso) return '—'
+  const diff = Date.now() - new Date(iso).getTime()
+  const mins = Math.floor(diff / 60000)
+  if (mins < 1) return 'just now'
+  if (mins < 60) return `${mins}m ago`
+  const hrs = Math.floor(mins / 60)
+  if (hrs < 24) return `${hrs}h ago`
+  return `${Math.floor(hrs / 24)}d ago`
+}
+
+function RecentRunsPanel({ ruleId }) {
+  const recent = getRunsByRule(ruleId).slice(0, 5)
+  if (recent.length === 0) {
+    return <p className="text-sm text-gray-400 italic">No runs recorded yet for this rule.</p>
+  }
+  return (
+    <div className="border border-gray-200 rounded-lg overflow-hidden">
+      <table className="w-full text-xs">
+        <thead className="bg-gray-50 border-b border-gray-100">
+          <tr>
+            <th className="px-3 py-2 text-left font-semibold text-gray-500">When</th>
+            <th className="px-3 py-2 text-left font-semibold text-gray-500">Triggered</th>
+            <th className="px-3 py-2 text-right font-semibold text-gray-500">Matched</th>
+            <th className="px-3 py-2 text-right font-semibold text-gray-500">Done</th>
+            <th className="px-3 py-2 text-right font-semibold text-gray-500">Skipped</th>
+            <th className="px-3 py-2 text-left font-semibold text-gray-500">Status</th>
+          </tr>
+        </thead>
+        <tbody>
+          {recent.map(run => (
+            <tr key={run.runId} className="border-b border-gray-100 last:border-0">
+              <td className="px-3 py-2 text-gray-600">{relativeTime(run.startedAt)}</td>
+              <td className="px-3 py-2">
+                <span className={`px-1.5 py-0.5 rounded text-[10px] font-semibold uppercase ${
+                  run.triggeredBy === 'manual' ? 'bg-purple-100 text-purple-700' : 'bg-blue-100 text-blue-700'
+                }`}>{run.triggeredBy}</span>
+              </td>
+              <td className="px-3 py-2 text-right font-mono text-gray-700">{run.matched}</td>
+              <td className="px-3 py-2 text-right font-mono text-emerald-700">{run.actionsDone}</td>
+              <td className="px-3 py-2 text-right font-mono text-yellow-700">{run.skipped}</td>
+              <td className="px-3 py-2">
+                {run.errors > 0
+                  ? <span className="inline-flex items-center gap-1 text-red-600"><AlertTriangle size={10} /> {run.errors} failed</span>
+                  : run.skipped > 0
+                    ? <span className="text-yellow-600">{run.skipped} skipped</span>
+                    : <span className="inline-flex items-center gap-1 text-emerald-600"><CheckCircle2 size={10} /> All done</span>}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}
 
 // ── Empty templates ───────────────────────────────────────────────────────────
 
@@ -650,6 +707,13 @@ export default function AutomationRuleBuilder() {
           <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1.5">Summary</p>
           <p className="text-sm text-gray-700 leading-relaxed">{summary}</p>
         </div>
+
+        {/* ── Recent Runs (existing rule only) ── */}
+        {!isNew && (
+          <SectionCard number="5" title="Recent Runs" subtitle="Last 5 automation runs for this rule">
+            <RecentRunsPanel ruleId={id} />
+          </SectionCard>
+        )}
 
         {/* Bottom padding */}
         <div className="h-4" />
