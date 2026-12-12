@@ -3,7 +3,7 @@ import {
   Plus, Trash2, ChevronUp, ChevronDown, GripVertical,
   Save, CheckCircle, Settings2, Type, Hash, Phone,
   Mail, List, ToggleLeft, Calendar, Upload, AlignLeft,
-  ChevronDown as ChevronDownIcon, Link2,
+  ChevronDown as ChevronDownIcon, Link2, Copy, Globe, ExternalLink,
 } from 'lucide-react'
 import Button from '../components/ui/Button'
 import { FormField, Input, Select, Textarea } from '../components/ui/FormInputs'
@@ -284,6 +284,13 @@ export default function SalesFormBuilder() {
   const [includeFollowUpByKey, setIncludeFollowUpByKey] = useState(() => initIncludeFollowUpByKey(getPipelines()))
   const [selectedKey, setSelectedKey] = useState('B2C')
   const [saved, setSaved] = useState(false)
+  const [copiedLink, setCopiedLink] = useState(null)
+
+  function copyLink(text, key) {
+    navigator.clipboard.writeText(text).catch(() => {})
+    setCopiedLink(key)
+    setTimeout(() => setCopiedLink(null), 2000)
+  }
 
   useEffect(() => subscribePipelines(newPipelines => {
     setPipelines(newPipelines)
@@ -503,6 +510,42 @@ export default function SalesFormBuilder() {
                 </p>
               </div>
             )}
+          </div>
+        </div>
+      </div>
+
+      {/* Website Links */}
+      <div className="bg-white rounded-xl border border-surface-border shadow-card p-5">
+        <div className="flex items-center gap-2 mb-4">
+          <Globe size={15} className="text-brand-blue" />
+          <h2 className="font-bold text-gray-900 text-sm">Website Links</h2>
+        </div>
+        <div className="space-y-3">
+          <div className="flex items-center justify-between gap-3 p-3 bg-gray-50 rounded-lg border border-surface-border">
+            <div className="min-w-0">
+              <p className="text-xs font-semibold text-gray-600 mb-0.5">Customer Enquiry Form</p>
+              <p className="text-xs font-mono text-gray-400 truncate">{window.location.origin}/forms/installationRequest</p>
+            </div>
+            <button
+              onClick={() => copyLink(`${window.location.origin}/forms/installationRequest`, 'form')}
+              className="shrink-0 flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-lg border border-surface-border bg-white hover:border-brand-blue hover:text-brand-blue transition-colors"
+            >
+              {copiedLink === 'form' ? <CheckCircle size={12} className="text-emerald-500" /> : <Copy size={12} />}
+              {copiedLink === 'form' ? 'Copied!' : 'Copy'}
+            </button>
+          </div>
+          <div className="flex items-center justify-between gap-3 p-3 bg-sky-50 rounded-lg border border-sky-200">
+            <div className="min-w-0">
+              <p className="text-xs font-semibold text-sky-700 mb-0.5">Customer Tracking Page</p>
+              <p className="text-xs font-mono text-sky-500 truncate">{window.location.origin}/track</p>
+            </div>
+            <button
+              onClick={() => copyLink(`${window.location.origin}/track`, 'track')}
+              className="shrink-0 flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-lg border border-sky-300 bg-white hover:border-sky-500 hover:text-sky-600 transition-colors text-sky-600"
+            >
+              {copiedLink === 'track' ? <CheckCircle size={12} className="text-emerald-500" /> : <Copy size={12} />}
+              {copiedLink === 'track' ? 'Copied!' : 'Copy'}
+            </button>
           </div>
         </div>
       </div>

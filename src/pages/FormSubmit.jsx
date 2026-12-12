@@ -37,9 +37,17 @@ function SuccessScreen({ result, onReset }) {
             )}
           </p>
         )}
+        {result.leadId && result.type !== 'duplicate' && (
+          <a
+            href={`/track`}
+            className="mt-4 inline-flex items-center gap-1.5 text-sm text-brand-blue hover:underline font-medium"
+          >
+            Track your request status →
+          </a>
+        )}
         <button
           onClick={onReset}
-          className="mt-6 px-4 py-2 bg-brand-blue text-white rounded-lg text-sm font-medium hover:bg-opacity-90 transition-colors"
+          className="mt-4 px-4 py-2 bg-brand-blue text-white rounded-lg text-sm font-medium hover:bg-opacity-90 transition-colors"
         >
           Submit Another
         </button>

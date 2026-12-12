@@ -219,7 +219,7 @@ function RunDetailDrawer({ run, onClose }) {
               }`}>{run.triggeredBy}</span>
             </div>
             <h3 className="text-sm font-bold text-gray-900 mt-1">{run.ruleName}</h3>
-            <p className="text-xs text-gray-500 mt-0.5">{new Date(run.startedAt).toLocaleString('en-IN')}</p>
+            <p className="text-xs text-gray-500 mt-0.5">{new Date(run.startedAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', hour12: false }).replace(',', '')}</p>
           </div>
           <button onClick={onClose} className="p-1.5 rounded-lg text-gray-400 hover:text-gray-600 hover:bg-gray-100 transition-colors">
             <X size={16} />
@@ -643,7 +643,7 @@ export default function AutomationRules() {
               <tr key={run.runId} className="border-b border-gray-100 hover:bg-gray-50">
                 <td className="px-4 py-3 text-xs text-gray-500 whitespace-nowrap">
                   <div className="font-medium text-gray-700">{relativeTime(run.startedAt)}</div>
-                  <div className="font-mono text-gray-400">{run.startedAt.slice(0, 16).replace('T', ' ')}</div>
+                  <div className="font-mono text-gray-400">{new Date(run.startedAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', hour12: false }).replace(',', '')}</div>
                 </td>
                 <td className="px-4 py-3 text-xs">
                   <div className="font-medium text-gray-800">{run.ruleName}</div>

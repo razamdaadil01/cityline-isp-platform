@@ -11,6 +11,7 @@ import {
   // Eye, // PROFORMA INVOICE — disabled; only used by the commented-out PI "View" buttons below.
 } from 'lucide-react'
 import { getLeads, saveLead, subscribeLeads, canMoveLeadToStage } from '../data/leadsStore'
+import { getLeadPortalInfo } from '../data/leadTrackStore'
 import { findEkycRecord } from '../data/ekycRecordsStore'
 import { saveFeasibilityRequest, getFeasibilityRequests, subscribeFeasibility, updateFeasibilityStatus } from '../data/feasibilityStore'
 import {
@@ -2348,6 +2349,40 @@ function PackageRefundModal({ isOpen, onClose, onConfirm }) {
   )
 }
 
+// ── Portal badge ──────────────────────────────────────────────────────────────
+
+function PortalBadge({ leadId }) {
+  const [copied, setCopied] = useState(false)
+  const info = getLeadPortalInfo(leadId)
+
+  function copyLink() {
+    const url = `${window.location.origin}/track`
+    navigator.clipboard.writeText(url).catch(() => {})
+    setCopied(true)
+    setTimeout(() => setCopied(false), 2000)
+  }
+
+  return (
+    <div className="flex items-center gap-2 mt-1.5">
+      <span className="text-xs text-gray-400">
+        Portal:{' '}
+        {info?.lastLogin
+          ? <span className="text-gray-600">last login {new Date(info.lastLogin).toLocaleDateString('en-IN')}</span>
+          : <span className="text-gray-400">never accessed</span>
+        }
+      </span>
+      <button
+        onClick={copyLink}
+        className="flex items-center gap-1 text-xs text-brand-blue hover:underline"
+        title="Copy tracking link"
+      >
+        {copied ? <CheckCircle size={11} className="text-emerald-500" /> : <Copy size={11} />}
+        {copied ? 'Copied!' : 'Copy link'}
+      </button>
+    </div>
+  )
+}
+
 // ── Main page ─────────────────────────────────────────────────────────────────
 
 export default function SalesLeadDetail() {
@@ -3427,6 +3462,7 @@ export default function SalesLeadDetail() {
                   <span className="text-xs text-gray-500">{lead.assigned}</span>
                 </div>
               )}
+              <PortalBadge leadId={lead.id} />
             </div>
 
             {/* Action buttons */}
