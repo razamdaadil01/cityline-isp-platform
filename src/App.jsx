@@ -144,6 +144,8 @@ import DocumentTemplateEditor from './pages/DocumentTemplateEditor'
 import CafPDF from './pages/CafPDF'
 import SalesTargetsSettings from './pages/SalesTargetsSettings'
 import FormSubmit from './pages/FormSubmit'
+import LeadTrackLogin from './pages/LeadTrackLogin'
+import LeadTrackStatus from './pages/LeadTrackStatus'
 import UserManagement from './pages/UserManagement'
 import UserAdd from './pages/UserAdd'
 import UserEdit from './pages/UserEdit'
@@ -365,6 +367,8 @@ export default function App() {
           <Route path="*" element={<NotFoundPage />} />
         </Route>
         <Route path="/forms/:moduleKey" element={<FormSubmit />} />
+        <Route path="/track" element={<LeadTrackLogin />} />
+        <Route path="/track/:leadId" element={<LeadTrackStatus />} />
       </Routes>
     </BrowserRouter>
   )
