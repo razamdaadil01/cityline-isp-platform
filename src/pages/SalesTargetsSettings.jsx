@@ -336,7 +336,7 @@ export default function SalesTargetsSettings() {
     <div className="p-6 space-y-6">
       <div>
         <h1 className="text-xl font-bold text-gray-900">Targets &amp; Incentives</h1>
-        <p className="text-sm text-gray-500 mt-0.5">Configure incentive amounts and monthly connection targets</p>
+        <p className="text-sm text-gray-500 mt-0.5">Set sales target plans and incentive amounts</p>
       </div>
 
       {/* ── Sales Target Plans ───────────────────────────────────────────── */}
