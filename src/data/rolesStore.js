@@ -257,6 +257,8 @@ export const MODULE_MICRO_PERMISSIONS = {
     { key: 'approve',          label: 'Approve design versions & override V3 (project head)' },
     { key: 'setRfs',           label: 'Set RFS' },
     { key: 'importData',       label: 'Import data' },
+    { key: 'reports',          label: 'View FTTH reports (all 10)' },
+    { key: 'reportsSales',     label: 'View FTTH reports 1 & 4 only (sales)' },
   ],
 }
 

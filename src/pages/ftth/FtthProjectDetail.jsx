@@ -1,6 +1,6 @@
 import { useState, useEffect, Fragment } from 'react'
 import { useParams, useNavigate, Link } from 'react-router-dom'
-import { ArrowLeft, Pencil, ChevronRight, Check, FolderKanban, MapPin, Layers, Construction, FileSpreadsheet } from 'lucide-react'
+import { ArrowLeft, Pencil, ChevronRight, Check, FolderKanban, MapPin, Layers, Construction, FileSpreadsheet, BarChart2 } from 'lucide-react'
 import Button from '../../components/ui/Button'
 import Badge from '../../components/ui/Badge'
 import Modal from '../../components/ui/Modal'
@@ -130,6 +130,8 @@ export default function FtthProjectDetail() {
   const canView = useMicroPermission('FTTH', 'viewProjects')
   const canEdit = useMicroPermission('FTTH', 'editProject')
   const canImport = useMicroPermission('FTTH', 'importData')
+  const canReports = useMicroPermission('FTTH', 'reports')
+  const canReportsSales = useMicroPermission('FTTH', 'reportsSales')
   const canDesign = useMicroPermission('FTTH', 'design')
 
   const [, forceRerender] = useState(0)
@@ -208,6 +210,9 @@ export default function FtthProjectDetail() {
               </p>
             </div>
             <div className="flex items-center gap-2">
+              {(canReports || canReportsSales) && (
+                <Button variant="secondary" size="sm" icon={<BarChart2 size={13} />} onClick={() => navigate(`/ftth/reports?project=${project.id}`)}>Reports</Button>
+              )}
               {canImport && (
                 <Button variant="secondary" size="sm" icon={<FileSpreadsheet size={13} />} onClick={() => navigate(`/ftth/projects/${project.id}/import`)}>Import from Excel</Button>
               )}

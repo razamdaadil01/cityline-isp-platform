@@ -247,6 +247,47 @@ export const GATED_STATUSES = ['Resolved', 'Closed', 'Reopened']
 const H = 3600000 // 1 hour in ms
 const NOW = Date.now()
 
+// ── FTTH seed tickets (P3-1): faults on seeded FTTH broadband customers.
+// Linked by customerId only; ticketsStore imports neither ftthStore nor customersData
+// (customersData → userAssignmentStore → ticketsStore would be a cycle), so the first
+// active RES- customers are listed by id, in the order ftthStore seeds them onto FAT ports.
+const _ftthCustomers = [
+  ['RES-2026-0002', 'Priya Sharma'], ['RES-2026-0004', 'Anita Desai'], ['RES-2026-0006', 'Deepa Nair'],
+  ['RES-2026-0007', 'Rahul Patil'], ['RES-2026-0009', 'Arun Kapoor'], ['RES-2026-0010', 'Kavitha Rao'],
+  ['RES-2026-0012', 'Meera Gupta'], ['RES-2026-0013', 'Sanjay Verma'], ['RES-2026-0014', 'Pooja Menon'],
+].map(([id, name]) => ({ id, name }))
+const _ftthSeedSpec = [
+  // [custIdx, category, subcategory, priority, status, hoursAgoCreated, hoursToResolve|null, rootCause]
+  [0, 'Connectivity', 'No Internet', 'P2', 'Closed', 20 * 24, 6, 'Drop cable damaged at FAT'],
+  [0, 'Network', 'Intermittent Connection', 'P3', 'Closed', 12 * 24, 10, 'Dirty connector at FAT port'],
+  [0, 'Connectivity', 'No Internet', 'P2', 'In Progress', 30, null, null],
+  [1, 'Hardware', 'Router Issue', 'P3', 'Closed', 18 * 24, 4, 'ONT power adapter failure'],
+  [1, 'Connectivity', 'No Internet', 'P2', 'Resolved', 5 * 24, 8, 'Drop cable damaged at FAT'],
+  [2, 'Performance', 'Slow Speed', 'P4', 'Closed', 9 * 24, 3, 'Wi-Fi interference'],
+  [3, 'Network', 'OLT Port Down', 'P1', 'Closed', 7 * 24, 12, 'Splitter port fault'],
+  [4, 'Connectivity', 'No Internet', 'P2', 'New', 6, null, null],
+  [5, 'Installation', 'Cabling Issue', 'P3', 'Closed', 25 * 24, 30, 'Cabling Issue'],
+  [6, 'Billing', 'Wrong Charge', 'P4', 'Closed', 14 * 24, 2, 'Billing adjustment'],
+  [7, 'Network', 'Intermittent Connection', 'P3', 'Assigned', 3 * 24, null, null],
+  [8, 'Hardware', 'Router Issue', 'P3', 'Closed', 11 * 24, 5, 'ONT power adapter failure'],
+]
+const FTTH_SEED_TICKETS = _ftthSeedSpec.filter(r => _ftthCustomers[r[0]]).map((r, i) => {
+  const [ci, category, subcategory, priority, status, ago, hrs, rootCause] = r
+  const c = _ftthCustomers[ci]
+  const createdAt = new Date(NOW - ago * H).toISOString()
+  const resolvedAt = hrs != null ? new Date(NOW - ago * H + hrs * H).toISOString() : null
+  return {
+    id: `TKT-2026-${String(900 + i + 1).padStart(6, '0')}`,
+    customerId: c.id, customerName: c.name, phone: '', accountNumber: c.id,
+    officeTeam: null, branch: '', customerType: 'Residential',
+    category, subcategory, priority, status, assignedAgent: 'Support Desk', assignedTechnician: hrs != null ? 'Vikram Singh' : null,
+    area: '', createdAt, updatedAt: resolvedAt ?? createdAt, outageLinked: false, reopened: false,
+    description: `${subcategory} reported on FTTH connection.`, customerAddress: '', plan: 'FTTH 100Mbps',
+    billingStatus: 'Paid up to date', connectionStatus: 'Connected',
+    resolution: resolvedAt ? { rootCause, resolutionDetails: rootCause, resolutionType: 'Technician Visit', customerUpdate: 'Resolved.', resolvedAt, resolvedBy: 'Vikram Singh' } : null,
+  }
+})
+
 function slaDeadlineFor(createdAt, priority, subcategorySlaHours) {
   const hours = subcategorySlaHours ?? _slaHours[priority]
   return new Date(new Date(createdAt).getTime() + hours * H).toISOString()
@@ -780,7 +821,7 @@ const SEED = [
     plan: 'FTTH 100Mbps', billingStatus: 'Paid up to date', connectionStatus: 'Connected',
     resolution: { rootCause: 'Outdated firmware causing instability.', resolutionDetails: 'Updated router firmware to latest version.', resolutionType: 'Technician Visit', customerUpdate: 'Router firmware updated.', resolvedAt: '2026-12-02T12:00:00.000Z', resolvedBy: 'Vikram Singh' },
   },
-].map(t => ({
+].concat(FTTH_SEED_TICKETS).map(t => ({
   ...t,
   slaDeadline: slaDeadlineFor(t.createdAt, t.priority, subcategoryHoursFor(t)),
   activityLog: t.activityLog ?? [{ time: t.createdAt, actor: 'System', action: 'Ticket created' }],
