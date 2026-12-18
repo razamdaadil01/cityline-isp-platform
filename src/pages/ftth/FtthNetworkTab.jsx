@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
+import PassivePlantPanel from './FtthPassiveTab'
 import { ChevronRight, ChevronDown, Plus, Search, AlertTriangle, Server } from 'lucide-react'
 import Button from '../../components/ui/Button'
 import Badge from '../../components/ui/Badge'
@@ -203,7 +204,7 @@ function TreeTab({ project, canDesign }) {
                     actions={canDesign && s1s.length === 0 && <Button size="xs" variant="secondary" icon={<Plus size={11} />} onClick={() => setAddS1({ open: true, pon: s })}>Add S1</Button>}>
                     <span className="font-medium">PON {pad2(s.portNumber)}</span>
                     {s.s1
-                      ? <span className="text-xs text-gray-500">{s.s1Ratio}{s.s2Ratio ? ` × ${s.s2Ratio} = ${s.theoretical}` : ''} · {s.used}/{s.cap} used ({s.pct}%)</span>
+                      ? <span className="text-xs text-gray-500">{s.s1Ratio}{s.s2Ratio ? ` × ${s.s2Ratio} = ${s.theoretical}` : ''} · {s.used}/{s.effective} used ({s.pct}%) · cap {s.cap}</span>
                       : <span className="text-xs text-gray-400">Free — no S1 · capacity {s.cap}</span>}
                   </TreeRow>
                   {!closed.has(s.ponPortId) && visibleS1.map(({ s1, outputs }) => {
@@ -309,8 +310,8 @@ function OltTab({ project }) {
               <tr key={s.ponPortId}>
                 <td className="px-4 py-2.5 text-gray-800 whitespace-nowrap">{s.label}</td>
                 <td className="px-4 py-2.5 text-xs text-gray-600">{s.s1 ? <><span className="font-mono">{s.s1.code}</span> ({s.s1Ratio}, {s.s1.type})</> : <span className="text-gray-400">None — free capacity {s.cap}</span>}</td>
-                <td className="px-4 py-2.5 text-xs text-gray-600">{s.s1 ? `${s.s1Ratio}${s.s2Ratio ? ` × ${s.s2Ratio}` : ''} = ${s.theoretical} of ${s.cap}` : `0 of ${s.cap}`}</td>
-                <td className="px-4 py-2.5 text-gray-600">{s.used}</td>
+                <td className="px-4 py-2.5 text-xs text-gray-600">{s.s1 ? `${s.s1Ratio}${s.s2Ratio ? ` × ${s.s2Ratio}` : ''} = ${s.theoretical} (cap ${s.cap})` : `0 (cap ${s.cap})`}</td>
+                <td className="px-4 py-2.5 text-gray-600">{s.used} / {s.effective}</td>
                 <td className="px-4 py-2.5 text-gray-600">{s.pct}%</td>
                 <td className="px-4 py-2.5">
                   {s.overCap
@@ -328,20 +329,21 @@ function OltTab({ project }) {
 
 export default function FtthNetworkTab({ project }) {
   const canDesign = useMicroPermission('FTTH', 'design')
-  const [sub, setSub] = useState('tree')
+  const [params] = useSearchParams()
+  const [sub, setSub] = useState(params.get('sub') === 'passive' ? 'passive' : 'tree')
   const [, tick] = useState(0)
   useEffect(() => subscribeFtth(() => tick(n => n + 1)), [])
   return (
     <div className="p-6 space-y-5">
       <div className="flex gap-1 border-b border-surface-border">
-        {[['tree', 'Tree'], ['olt', 'OLT & PON']].map(([k, l]) => (
+        {[['tree', 'Tree'], ['olt', 'OLT & PON'], ['passive', 'Passive plant']].map(([k, l]) => (
           <button key={k} onClick={() => setSub(k)}
             className={`px-4 py-2 text-sm font-medium -mb-px border-b-2 ${sub === k ? 'border-brand-blue text-brand-blue' : 'border-transparent text-gray-500 hover:text-gray-700'}`}>{l}</button>
         ))}
-        <span className="px-4 py-2 text-sm text-gray-300" title="Coming in P2-2">Passive plant</span>
       </div>
       {sub === 'tree' && <TreeTab project={project} canDesign={canDesign} />}
       {sub === 'olt' && <OltTab project={project} />}
+      {sub === 'passive' && <PassivePlantPanel project={project} canDesign={canDesign} />}
     </div>
   )
 }

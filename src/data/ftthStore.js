@@ -1470,8 +1470,9 @@ export function getCustomerNetworkPath(customerFtth) {
       sub: `${fat.code} · ${fat.splitterRatio} · ${usage.used}/${usage.capacity} used · port ${port.portNo} (${port.state}) · ${lastReading ? `${(Math.round(lastReading.dbm * 10) / 10).toFixed(1).replace('-', '−')} dBm on ${lastReading.at.slice(0, 10)}` : 'no power reading'} · label ${fat.labelVerified ? 'verified' : 'not verified'}`,
       status: fatStatus, link: `${base}/fats-ports?fat=${fat.id}`,
     },
+    ...passiveHops(fat, base),
     {
-      type: 'shaft', title: `Riser ${shaft?.code ?? '—'}`,
+      type: 'shaft', title: `Shaft ${shaft?.code ?? '—'}`,
       sub: `${shaft?.type ?? ''} · Tower ${tower?.code ?? ''}`.trim(), status: 'ok', link: `${base}/tower-grid`,
     },
     {
@@ -1833,11 +1834,13 @@ export function getPonSummaries(projectId) {
     const s1Out = s1 ? ratioOutputs(s1.ratio) : 0
     const theoretical = s1Out * s2Max
     const outputsUsed = s1 ? s1.outputs.filter(o => o.toSplitterId).length : 0
-    const pct = cap ? Math.round((load.used / cap) * 100) : 0
-    const status = !s1 && load.used === 0 ? 'Free' : load.used >= cap ? 'Full' : pct >= warn ? `≥${warn}%` : 'In use'
+    // Effective capacity = S1 ratio × S2 ratio, capped by the PON cap.
+    const effective = s1 && theoretical ? Math.min(cap, theoretical) : cap
+    const pct = effective ? Math.round((load.used / effective) * 100) : 0
+    const status = !s1 && load.used === 0 ? 'Free' : load.used >= effective ? 'Full' : pct >= warn ? `≥${warn}%` : 'In use'
     return {
       ponPortId: pon.id, oltId: pon.oltId, oltName: pon.oltName, portNumber: pon.portNumber, label: pon.label, oltType: ponTypeFor(pon.id),
-      cap, s1, s1Ratio: s1?.ratio ?? null, s2Ratio: s2Max ? `1:${s2Max}` : null, theoretical, used: load.used, pct, status,
+      cap, effective, s1, s1Ratio: s1?.ratio ?? null, s2Ratio: s2Max ? `1:${s2Max}` : null, theoretical, used: load.used, pct, status,
       outputsTotal: s1Out, outputsUsed, outputsFree: s1Out - outputsUsed, fats: attached.length, overCap: theoretical > cap || load.used > cap,
     }
   })
@@ -1901,6 +1904,504 @@ function seedSplitterTree() {
     })
   })
   syncFatLinks()
+}
+
+// ── Passive plant (P2-2): frames (ODF / FMS), cables, cores, ducts ───────
+// ODF → feeder cable → FMS → riser cable (through the shaft) → FAT (S2).
+
+export const FRAME_KINDS = ['ODF', 'FMS']
+export const FRAME_PORTS_PER_TRAY = [12, 24]
+export const CABLE_TYPES = ['Feeder', 'Riser', 'Drop']
+export const CABLE_FIBER_COUNTS = [2, 6, 12, 24, 48, 96]
+export const CABLE_STATUSES = ['Planned', 'Laid', 'Spliced', 'Tested']
+export const CORE_STATES = ['Free', 'Used', 'Reserved', 'Faulty', 'Dark']
+export const TIA_598 = ['Blue', 'Orange', 'Green', 'Brown', 'Slate', 'White', 'Red', 'Black', 'Yellow', 'Violet', 'Rose', 'Aqua']
+export const DUCT_ROUTES = ['Building entry', 'Shaft', 'Basement']
+export const DUCT_USES_ALL = ['BB', 'ILL', 'Spare']
+const CORE_WARN_PCT = 80
+
+let _frames = []
+let _cables = []
+let _cores = []
+let _ducts = []
+
+export function getFrames(projectId) { return _frames.filter(f => f.projectId === projectId).sort((a, b) => a.code.localeCompare(b.code, undefined, { numeric: true })) }
+export function getFrame(id) { return _frames.find(f => f.id === id) ?? null }
+export function getCables(projectId) { return _cables.filter(c => c.projectId === projectId).sort((a, b) => a.code.localeCompare(b.code, undefined, { numeric: true })) }
+export function getCable(id) { return _cables.find(c => c.id === id) ?? null }
+export function getCores(cableId) { return _cores.filter(c => c.cableId === cableId).sort((a, b) => a.no - b.no) }
+export function getCore(id) { return _cores.find(c => c.id === id) ?? null }
+
+export const framePortLabel = (frame, no) => {
+  const per = frame.portsPerTray
+  return `T${Math.ceil(no / per)}-P${pad2(((no - 1) % per) + 1)}`
+}
+const makePorts = (trays, per) => Array.from({ length: trays * per }, (_, i) => ({ no: i + 1, tray: Math.floor(i / per) + 1, state: 'Free', coreId: null, patchTo: null }))
+const setFrame = next => { _frames = _frames.map(f => (f.id === next.id ? next : f)) }
+const setCore = next => { _cores = _cores.map(c => (c.id === next.id ? next : c)) }
+const setCable = next => { _cables = _cables.map(c => (c.id === next.id ? next : c)) }
+const hist = (by, action, detail) => ({ at: nowIso(), by, action, detail })
+
+export function getCableStats(cableId) {
+  const cores = getCores(cableId)
+  const n = s => cores.filter(c => c.state === s).length
+  const used = n('Used'), faulty = n('Faulty'), dark = n('Dark'), reserved = n('Reserved'), free = n('Free')
+  const total = cores.length
+  const pct = total ? Math.round((used / total) * 100) : 0
+  return { total, used, faulty, dark, reserved, free, pct, warn: pct >= CORE_WARN_PCT }
+}
+
+const coreLabel = core => {
+  const cable = getCable(core.cableId)
+  return `${cable?.code ?? 'cable'} · tube ${core.tube} · core ${pad2(core.no)} (${core.colour})`
+}
+export function describeCore(core) { return coreLabel(core) }
+
+function buildCores(cableId, fiberCount) {
+  return Array.from({ length: fiberCount }, (_, i) => ({
+    id: newId(), cableId, tube: Math.floor(i / 12) + 1, no: i + 1, colour: TIA_598[i % 12],
+    state: 'Free', aEnd: null, bEnd: null, carries: null,
+  }))
+}
+
+// Shaft ducts from F2 are linked, never duplicated: one duct record per shaft duct.
+function syncShaftDucts() {
+  _shafts.forEach(sh => {
+    const tower = getTower(sh.towerId)
+    if (!tower) return
+    sh.ducts.forEach((d, i) => {
+      if (_ducts.some(x => x.shaftId === sh.id && x.shaftDuctIndex === i)) return
+      _ducts.push({
+        id: newId(), projectId: tower.projectId, code: `D-${tower.code}-${sh.code}-${i + 1}`, sizeMm: d.sizeMm, use: d.use, route: 'Shaft',
+        shaftId: sh.id, shaftDuctIndex: i, capacityCables: d.sizeMm >= 40 ? 20 : 12, legacyCables: 0, cables: [], status: 'Installed',
+      })
+    })
+  })
+}
+export function getDucts(projectId) {
+  syncShaftDucts()
+  return _ducts.filter(d => d.projectId === projectId).sort((a, b) => a.code.localeCompare(b.code, undefined, { numeric: true }))
+}
+export function getDuctFill(duct) {
+  const used = duct.cables.length + (duct.legacyCables ?? 0)
+  const pct = duct.capacityCables ? Math.round((used / duct.capacityCables) * 100) : 0
+  return { used, pct, warn: pct >= CORE_WARN_PCT }
+}
+
+// ── Frame ↔ core wiring ─────────────────────────────────────────────────
+
+function endKey(cable, frameId) {
+  if (cable.from?.kind === 'Frame' && cable.from.refId === frameId) return 'aEnd'
+  if (cable.to?.kind === 'Frame' && cable.to.refId === frameId) return 'bEnd'
+  return null
+}
+
+function wirePort(frame, portNo, core, { s1Id = null, output = null, riserCoreId = null }, by) {
+  const cable = getCable(core.cableId)
+  const key = endKey(cable, frame.id)
+  const port = frame.ports.find(p => p.no === portNo)
+  const state = frame.kind === 'ODF' ? 'Patched' : 'Spliced'
+  const patchTo = s1Id ? { kind: 'S1', refId: s1Id, output } : riserCoreId ? { kind: 'Core', refId: riserCoreId } : null
+  setFrame({ ...frame, ports: frame.ports.map(p => (p.no === portNo ? { ...p, state, coreId: core.id, patchTo } : p)), history: [...frame.history, hist(by, 'Patch', `${framePortLabel(frame, portNo)} ↔ ${coreLabel(core)}`)] })
+  const carries = s1Id ? { splitterId: s1Id, output } : core.carries
+  setCore({ ...core, [key]: { kind: 'Frame', refId: frame.id, portNo }, state: 'Used', carries })
+  if (riserCoreId) {
+    const rc = getCore(riserCoreId)
+    setCore({ ...rc, aEnd: { kind: 'Frame', refId: frame.id, portNo }, state: 'Used', carries: getCore(core.id).carries })
+  }
+  return port
+}
+
+// Validated patch / splice of a free core to a free frame port.
+export function patchCoreToPort(frameId, portNo, coreId, opts = {}, by = 'System') {
+  const frame = getFrame(frameId)
+  if (!frame) throw new Error('Frame not found.')
+  const no = Number(portNo)
+  const port = frame.ports.find(p => p.no === no)
+  if (!port) throw new Error(`${frame.code} has no port ${portNo}.`)
+  if (port.coreId) throw new Error(`${frame.code} ${framePortLabel(frame, no)} already links a core — a frame port links only one core.`)
+  const core = getCore(coreId)
+  if (!core) throw new Error('Pick a core.')
+  const cable = getCable(core.cableId)
+  const key = cable ? endKey(cable, frame.id) : null
+  if (!key) throw new Error(`${cable?.code ?? 'That cable'} does not end at ${frame.code}.`)
+  if (core[key]) throw new Error(`${coreLabel(core)} is already connected at this end.`)
+  if (core.state === 'Faulty') throw new Error('That core is Faulty.')
+  if (core.state === 'Dark') throw new Error('That core is a Dark spare — reserve it first.')
+  if (core.state === 'Used') throw new Error('That core already carries a signal — a core carries only one signal.')
+  let s1Id = null, output = null, riserCoreId = null
+  if (opts.s1Id) {
+    if (frame.kind !== 'ODF') throw new Error('An S1 output is patched at an ODF.')
+    const s1 = getSplitter(opts.s1Id)
+    if (!s1 || s1.level !== 'S1' || s1.projectId !== frame.projectId) throw new Error('Pick an S1 output of this project.')
+    output = Number(opts.output)
+    if (!s1.outputs.some(o => o.no === output)) throw new Error(`${s1.code} has no output ${opts.output}.`)
+    const taken = _frames.find(f => f.ports.some(p => p.patchTo?.kind === 'S1' && p.patchTo.refId === s1.id && p.patchTo.output === output))
+    if (taken) throw new Error(`${s1.code} out ${pad2(output)} is already patched at ${taken.code}.`)
+    s1Id = s1.id
+  }
+  if (opts.riserCoreId) {
+    if (frame.kind !== 'FMS') throw new Error('A riser core is spliced at an FMS.')
+    const rc = getCore(opts.riserCoreId)
+    const rcable = rc ? getCable(rc.cableId) : null
+    if (!rc || rcable?.type !== 'Riser' || endKey(rcable, frame.id) !== 'aEnd') throw new Error(`Pick a core of a riser cable that starts at ${frame.code}.`)
+    if (rc.state !== 'Free' || rc.aEnd) throw new Error('That riser core is not free.')
+    if (core.carries && rc.carries) throw new Error('A core can carry only one signal.')
+    riserCoreId = rc.id
+  }
+  wirePort(frame, no, core, { s1Id, output, riserCoreId }, by)
+  notify()
+  audit({ action: 'Edit', module: 'FTTH', details: `${frame.kind === 'ODF' ? 'Patched' : 'Spliced'} ${coreLabel(core)} at ${frame.code} ${framePortLabel(frame, no)} by ${by}` })
+}
+
+export function markCoreFaulty(coreId, reason, by = 'System') {
+  const core = getCore(coreId)
+  if (!core) throw new Error('Core not found.')
+  if (!String(reason ?? '').trim()) throw new Error('A reason is required to mark a core faulty.')
+  if (core.state === 'Faulty') throw new Error('The core is already Faulty.')
+  setCore({ ...core, state: 'Faulty', faultReason: String(reason).trim() })
+  _frames = _frames.map(f => (f.ports.some(p => p.coreId === coreId) ? { ...f, ports: f.ports.map(p => (p.coreId === coreId ? { ...p, state: 'Faulty' } : p)) } : f))
+  const cable = getCable(core.cableId)
+  setCable({ ...cable, history: [...cable.history, hist(by, 'Faulty', `core ${core.no}: ${String(reason).trim()}`)] })
+  notify()
+  audit({ action: 'Edit', module: 'FTTH', details: `Marked core ${core.no} of ${cable.code} faulty (${String(reason).trim()}) by ${by}` })
+}
+
+// Moves a core's signal (both ends, frame ports, tap points) to a free core of the same cable.
+export function reassignCore(coreId, toCoreId, reason, by = 'System') {
+  const from = getCore(coreId), to = getCore(toCoreId)
+  if (!from || !to) throw new Error('Core not found.')
+  if (from.cableId !== to.cableId) throw new Error('Pick a core of the same cable.')
+  if (from.id === to.id) throw new Error('Pick a different core.')
+  if (!String(reason ?? '').trim()) throw new Error('A reason is required to re-assign a core.')
+  if (to.state !== 'Free') throw new Error(`Core ${to.no} is ${to.state}; pick a Free core.`)
+  if (from.state !== 'Used' && from.state !== 'Faulty') throw new Error('Only a core that carries a signal can be re-assigned.')
+  if (!from.aEnd && !from.bEnd) throw new Error('That core is not connected anywhere.')
+  const cable = getCable(from.cableId)
+  setCore({ ...to, aEnd: from.aEnd, bEnd: from.bEnd, carries: from.carries, state: 'Used' })
+  setCore({ ...from, aEnd: null, bEnd: null, carries: null, state: from.state === 'Faulty' ? 'Faulty' : 'Free' })
+  _frames = _frames.map(f => {
+    if (!f.ports.some(p => p.coreId === from.id || (p.patchTo?.kind === 'Core' && p.patchTo.refId === from.id))) return f
+    return { ...f, ports: f.ports.map(p => {
+      let n = p
+      if (p.coreId === from.id) n = { ...n, coreId: to.id, state: f.kind === 'ODF' ? 'Patched' : 'Spliced' }
+      if (p.patchTo?.kind === 'Core' && p.patchTo.refId === from.id) n = { ...n, patchTo: { kind: 'Core', refId: to.id } }
+      return n
+    }), history: [...f.history, hist(by, 'Re-assign', `core ${from.no} → ${to.no} of ${cable.code}`)] }
+  })
+  if (cable.tapPoints?.length) setCable({ ...getCable(cable.id), tapPoints: cable.tapPoints.map(t => ({ ...t, coreIds: t.coreIds.map(id => (id === from.id ? to.id : id)) })), history: [...cable.history, hist(by, 'Re-assign', `core ${from.no} → ${to.no}: ${String(reason).trim()}`)] })
+  else setCable({ ...getCable(cable.id), history: [...cable.history, hist(by, 'Re-assign', `core ${from.no} → ${to.no}: ${String(reason).trim()}`)] })
+  notify()
+  audit({ action: 'Edit', module: 'FTTH', details: `Re-assigned ${cable.code} core ${from.no} → ${to.no} (${String(reason).trim()}) by ${by}` })
+}
+
+// ── Cables ──────────────────────────────────────────────────────────────
+
+function shaftCovers(shaft, floorId) {
+  const f = getFloor(floorId), a = getFloor(shaft.floorFromId), b = getFloor(shaft.floorToId)
+  if (!f) return false
+  if (!a || !b) return true
+  return f.seq >= a.seq && f.seq <= b.seq
+}
+
+function nextCableCode(project, type, tag) {
+  const prefix = type === 'Feeder' ? `FDR-${tag}-` : type === 'Riser' ? `RSR-${tag}-` : `DRP-${tag}-`
+  const seqs = _cables.filter(c => c.code.startsWith(prefix)).map(c => Number(c.code.slice(prefix.length)) || 0)
+  return `${prefix}${pad2((seqs.length ? Math.max(...seqs) : 0) + 1)}`
+}
+
+// input: { projectId, type, fiberCount, lengthM, status, ductId, legacyName,
+//   Feeder: fromFrameId (ODF), toFrameId (FMS)
+//   Riser:  fromFrameId (FMS), shaftId, fatIds[] }
+export function saveCable(input, by = 'System') {
+  const project = getFtthProject(input.projectId)
+  if (!project) throw new Error('Project not found.')
+  const errors = {}
+  const type = input.type
+  const fiberCount = Number(input.fiberCount)
+  const lengthM = input.lengthM === '' || input.lengthM == null ? null : Number(input.lengthM)
+  if (!['Feeder', 'Riser'].includes(type)) errors.type = 'Pick Feeder or Riser.'
+  if (!CABLE_FIBER_COUNTS.includes(fiberCount)) errors.fiberCount = `Fibre count must be one of ${CABLE_FIBER_COUNTS.join(', ')}.`
+  if (lengthM != null && (Number.isNaN(lengthM) || lengthM < 0)) errors.lengthM = 'Length must be a positive number of metres.'
+  const status = CABLE_STATUSES.includes(input.status) ? input.status : 'Planned'
+  const from = getFrame(input.fromFrameId)
+  let to = null, tag = '', shaft = null, taps = []
+  if (type === 'Feeder') {
+    const dst = getFrame(input.toFrameId)
+    if (!from || from.kind !== 'ODF') errors.fromFrameId = 'A feeder starts at an ODF.'
+    if (!dst || dst.kind !== 'FMS') errors.toFrameId = 'A feeder ends at an FMS.'
+    if (from && dst && from.projectId !== dst.projectId) errors.toFrameId = 'Frames belong to different projects.'
+    if (dst) { to = { kind: 'Frame', refId: dst.id, portNo: null }; tag = getTower(dst.location.refId)?.code ?? dst.code }
+  } else if (type === 'Riser') {
+    if (!from || from.kind !== 'FMS') errors.fromFrameId = 'A riser starts at an FMS.'
+    const tower = from ? getTower(from.location.refId) : null
+    shaft = _shafts.find(s => s.id === input.shaftId) ?? null
+    if (!shaft || (tower && shaft.towerId !== tower.id)) errors.shaftId = 'A riser must run in a shaft of the FMS tower.'
+    const fatIds = [...new Set(input.fatIds ?? [])]
+    if (!fatIds.length) errors.fatIds = 'Pick at least one FAT to tap.'
+    fatIds.forEach(id => {
+      const fat = getFat(id)
+      if (!fat || (tower && fat.towerId !== tower.id)) errors.fatIds = 'Every FAT must be in the same tower as the FMS.'
+      else if (shaft && !shaftCovers(shaft, fat.mountFloorId)) errors.fatIds = `${fat.shortLabel} is on a floor that shaft ${shaft.code} does not cover.`
+    })
+    if (!errors.fatIds && fatIds.length > fiberCount) errors.fiberCount = `Fibre count ${fiberCount} is below the ${fatIds.length} cores needed.`
+    taps = fatIds
+    if (tower && shaft) tag = `${tower.code}-${shaft.code}`
+    if (fatIds.length) to = { kind: 'FAT', refId: fatIds[fatIds.length - 1], portNo: null }
+  }
+  const duct = input.ductId ? _ducts.find(d => d.id === input.ductId) : null
+  if (input.ductId && !duct) errors.ductId = 'Duct not found.'
+  if (duct) {
+    if (type === 'Riser' && shaft && duct.shaftId !== shaft.id) errors.ductId = 'The duct must be in the riser’s shaft.'
+    if (type === 'Feeder' && duct.route === 'Shaft') errors.ductId = 'A feeder runs in a building-entry or basement duct.'
+    if (getDuctFill(duct).used >= duct.capacityCables) errors.ductId = `${duct.code} is full.`
+  }
+  if (Object.keys(errors).length) fail(errors)
+  const at = nowIso()
+  const cable = {
+    id: newId(), projectId: project.id, code: nextCableCode(project, type, tag), type, fiberCount, tubes: Math.ceil(fiberCount / 12),
+    from: { kind: 'Frame', refId: from.id, portNo: null }, to, lengthM, ductId: duct?.id ?? null, shaftId: shaft?.id ?? null,
+    status, legacyName: String(input.legacyName ?? '').trim(), tapPoints: [], history: [hist(by, 'Create', `${fiberCount}F ${type}`)], createdAt: at,
+  }
+  _cables = [..._cables, cable]
+  _cores = [..._cores, ...buildCores(cable.id, fiberCount)]
+  if (duct) _ducts = _ducts.map(d => (d.id === duct.id ? { ...d, cables: [...d.cables, cable.id] } : d))
+  taps.forEach(fatId => assignTapCore(cable.id, fatId))
+  notify()
+  audit({ action: 'Create', module: 'FTTH', details: `Added ${type.toLowerCase()} cable ${cable.code} (${fiberCount}F) in ${project.code} by ${by}` })
+  return getCable(cable.id)
+}
+
+// Gives a riser's tap FAT the first free core.
+function assignTapCore(cableId, fatId, coreNo = null) {
+  const cable = getCable(cableId)
+  const core = getCores(cableId).find(c => (coreNo ? c.no === coreNo : c.state === 'Free'))
+  if (!core) throw new Error(`${cable.code} has no free core.`)
+  setCore({ ...core, bEnd: { kind: 'FAT', refId: fatId, portNo: null }, state: 'Used' })
+  const c2 = getCable(cableId)
+  const tp = c2.tapPoints.find(t => t.fatId === fatId)
+  setCable({ ...c2, tapPoints: tp ? c2.tapPoints.map(t => (t.fatId === fatId ? { ...t, coreIds: [...t.coreIds, core.id] } : t)) : [...c2.tapPoints, { fatId, coreIds: [core.id] }] })
+  return core
+}
+
+export function addCableToDuct(ductId, cableId, by = 'System') {
+  syncShaftDucts()
+  const duct = _ducts.find(d => d.id === ductId)
+  const cable = getCable(cableId)
+  if (!duct) throw new Error('Duct not found.')
+  if (!cable) throw new Error('Pick a cable.')
+  if (cable.projectId !== duct.projectId) throw new Error('The cable belongs to another project.')
+  if (duct.cables.includes(cable.id)) throw new Error(`${cable.code} is already in ${duct.code}.`)
+  if (cable.ductId) throw new Error(`${cable.code} is already in another duct. Remove it there first.`)
+  if (cable.type === 'Riser' && duct.shaftId !== cable.shaftId) throw new Error('A riser can only use a duct of its own shaft.')
+  if (cable.type === 'Feeder' && duct.route === 'Shaft') throw new Error('A feeder runs in a building-entry or basement duct.')
+  if (getDuctFill(duct).used >= duct.capacityCables) throw new Error(`${duct.code} is full (${duct.capacityCables} cables).`)
+  _ducts = _ducts.map(d => (d.id === duct.id ? { ...d, cables: [...d.cables, cable.id] } : d))
+  setCable({ ...cable, ductId: duct.id, history: [...cable.history, hist(by, 'Duct', `into ${duct.code}`)] })
+  notify()
+  audit({ action: 'Edit', module: 'FTTH', details: `Added cable ${cable.code} to duct ${duct.code} by ${by}` })
+  return getDuctFill(_ducts.find(d => d.id === duct.id))
+}
+
+// ── Tracing ─────────────────────────────────────────────────────────────
+
+const frameEndText = (frame, no) => `${frame.code} ${framePortLabel(frame, no)}`
+
+// FAT → riser core → FMS port → feeder core → ODF port → S1 output, as linkable parts.
+export function getFatFiberFeed(fatId) {
+  const fat = getFat(fatId)
+  if (!fat) return null
+  const base = `/ftth/projects/${fat.projectId}/network`
+  const parts = []
+  const riser = _cables.find(c => c.type === 'Riser' && c.tapPoints.some(t => t.fatId === fatId))
+  const tap = riser?.tapPoints.find(t => t.fatId === fatId)
+  const rcore = tap ? getCore(tap.coreIds[0]) : null
+  let faulty = false
+  if (!riser || !rcore) return { parts: [], text: '', complete: false, faulty: false }
+  faulty = rcore.state === 'Faulty'
+  parts.push({ label: `${riser.code} · tube ${rcore.tube} · core ${pad2(rcore.no)} (${rcore.colour})`, link: `${base}?sub=passive&panel=cables&cable=${riser.id}` })
+  const fms = rcore.aEnd?.kind === 'Frame' ? getFrame(rcore.aEnd.refId) : null
+  if (!fms) return { parts, text: parts.map(p => p.label).join(' ← '), complete: false, faulty }
+  parts.push({ label: frameEndText(fms, rcore.aEnd.portNo), link: `${base}?sub=passive&panel=frames&frame=${fms.id}&port=${rcore.aEnd.portNo}` })
+  const fport = fms.ports.find(p => p.no === rcore.aEnd.portNo)
+  const fcore = fport?.coreId ? getCore(fport.coreId) : null
+  if (!fcore) return { parts, text: parts.map(p => p.label).join(' ← '), complete: false, faulty }
+  const fcable = getCable(fcore.cableId)
+  faulty = faulty || fcore.state === 'Faulty'
+  parts.push({ label: `${fcable.code} core ${pad2(fcore.no)}`, link: `${base}?sub=passive&panel=cables&cable=${fcable.id}` })
+  const odf = fcore.aEnd?.kind === 'Frame' ? getFrame(fcore.aEnd.refId) : null
+  if (!odf) return { parts, text: parts.map(p => p.label).join(' ← '), complete: false, faulty }
+  parts.push({ label: frameEndText(odf, fcore.aEnd.portNo), link: `${base}?sub=passive&panel=frames&frame=${odf.id}&port=${fcore.aEnd.portNo}` })
+  const oport = odf.ports.find(p => p.no === fcore.aEnd.portNo)
+  const s1 = oport?.patchTo?.kind === 'S1' ? getSplitter(oport.patchTo.refId) : null
+  if (s1) parts.push({ label: `${s1.code} out ${pad2(oport.patchTo.output)}`, link: `${base}` })
+  return { parts, text: parts.map(p => p.label).join(' ← '), complete: !!s1, faulty }
+}
+
+// Which FAT a frame port ultimately feeds (forward trace through feeder → FMS → riser).
+export function getPortFatTrace(frameId, portNo) {
+  const frame = getFrame(frameId)
+  const port = frame?.ports.find(p => p.no === Number(portNo))
+  if (!port?.coreId) return null
+  let core = getCore(port.coreId)
+  if (frame.kind === 'ODF') {
+    const fms = core.bEnd?.kind === 'Frame' ? getFrame(core.bEnd.refId) : null
+    const fp = fms?.ports.find(p => p.no === core.bEnd.portNo)
+    core = fp?.patchTo?.kind === 'Core' ? getCore(fp.patchTo.refId) : null
+  } else {
+    const rc = port.patchTo?.kind === 'Core' ? getCore(port.patchTo.refId) : null
+    core = rc
+  }
+  const fatId = core?.bEnd?.kind === 'FAT' ? core.bEnd.refId : null
+  return fatId ? getFat(fatId) : null
+}
+
+export function describeCoreEnd(end) {
+  if (!end) return 'open'
+  if (end.kind === 'Frame') { const f = getFrame(end.refId); return f ? frameEndText(f, end.portNo) : 'frame' }
+  if (end.kind === 'FAT') return getFat(end.refId)?.shortLabel ?? 'FAT'
+  return end.kind
+}
+export function describeCarries(core) {
+  if (!core.carries) return ''
+  const s1 = getSplitter(core.carries.splitterId)
+  const s2Id = s1?.outputs.find(o => o.no === core.carries.output)?.toSplitterId
+  const fat = s2Id ? _fats.find(f => f.s2SplitterId === s2Id) : null
+  return `${s1?.code ?? 'S1'} out ${pad2(core.carries.output)}${fat ? ` → FAT ${fat.shortLabel}` : ''}`
+}
+
+// Passive-plant issues: FATs with no incoming core, hot cables, faulty cores.
+export function getPassiveIssues(projectId) {
+  const issues = []
+  _fats.filter(f => f.projectId === projectId && f.status !== 'Retired').forEach(f => {
+    if (!_cables.some(c => c.type === 'Riser' && c.tapPoints.some(t => t.fatId === f.id && t.coreIds.length))) issues.push({ kind: 'fat', text: `${f.shortLabel} has no incoming core.` })
+  })
+  getCables(projectId).forEach(c => {
+    const st = getCableStats(c.id)
+    if (st.warn) issues.push({ kind: 'cable', text: `${c.code} core usage is ${st.pct}% (${st.used}/${st.total}).` })
+    if (st.faulty) issues.push({ kind: 'cable', text: `${c.code} has ${st.faulty} faulty core(s).` })
+  })
+  getDucts(projectId).forEach(d => { if (getDuctFill(d).warn) issues.push({ kind: 'duct', text: `${d.code} is ${getDuctFill(d).pct}% full.` }) })
+  return issues
+}
+
+export function getPassiveSummary(projectId) {
+  const cables = getCables(projectId)
+  const cores = _cores.filter(c => cables.some(x => x.id === c.cableId))
+  const used = cores.filter(c => c.state === 'Used').length
+  return {
+    frames: getFrames(projectId).length, cables: cables.length, cores: cores.length, used,
+    usedPct: cores.length ? Math.round((used / cores.length) * 100) : 0, faulty: cores.filter(c => c.state === 'Faulty').length,
+  }
+}
+
+// Customer-path hops: riser → FMS → feeder → ODF (customer side first).
+function passiveHops(fat, base) {
+  const feed = getFatFiberFeed(fat.id)
+  const riser = _cables.find(c => c.type === 'Riser' && c.tapPoints.some(t => t.fatId === fat.id))
+  if (!feed || !riser) return []
+  const tap = riser.tapPoints.find(t => t.fatId === fat.id)
+  const rcore = getCore(tap.coreIds[0])
+  const fms = rcore.aEnd?.kind === 'Frame' ? getFrame(rcore.aEnd.refId) : null
+  const fport = fms?.ports.find(p => p.no === rcore.aEnd.portNo)
+  const fcore = fport?.coreId ? getCore(fport.coreId) : null
+  const fcable = fcore ? getCable(fcore.cableId) : null
+  const odf = fcore?.aEnd?.kind === 'Frame' ? getFrame(fcore.aEnd.refId) : null
+  const st = c => (c?.state === 'Faulty' ? 'fault' : 'ok')
+  const link = (panel, id) => `${base}/network?sub=passive&panel=${panel}&${panel === 'cables' ? 'cable' : 'frame'}=${id}`
+  const hops = [{
+    type: 'riser', title: `Riser ${riser.code}`, status: st(rcore), link: link('cables', riser.id),
+    sub: `${riser.fiberCount}F · tube ${rcore.tube} · core ${pad2(rcore.no)} (${rcore.colour})${rcore.state === 'Faulty' ? ' — FAULTY' : ''}`,
+  }]
+  if (fms) hops.push({ type: 'fms', title: `FMS ${fms.code}`, sub: `${framePortLabel(fms, rcore.aEnd.portNo)} · ${fms.name}`, status: fport?.state === 'Faulty' ? 'fault' : 'ok', link: link('frames', fms.id) })
+  if (fcable) hops.push({ type: 'feeder', title: `Feeder ${fcable.code}`, status: st(fcore), link: link('cables', fcable.id), sub: `${fcable.fiberCount}F · ${fcable.lengthM != null ? `${fcable.lengthM} m · ` : ''}core ${pad2(fcore.no)} (${fcore.colour})${fcore.state === 'Faulty' ? ' — FAULTY' : ''}` })
+  if (odf) {
+    const oport = odf.ports.find(p => p.no === fcore.aEnd.portNo)
+    hops.push({ type: 'odf', title: `ODF ${odf.code}`, sub: `${framePortLabel(odf, fcore.aEnd.portNo)} · ${odf.name}`, status: oport?.state === 'Faulty' ? 'fault' : 'ok', link: link('frames', odf.id) })
+  }
+  return hops
+}
+
+function seedPassivePlant() {
+  const project = _projects.find(p => p.code === 'MUM0001')
+  if (!project) return
+  const by = 'System'
+  const tower = c => _towers.find(t => t.projectId === project.id && t.code === c)
+  const floor = (t, c) => _floors.find(f => f.towerId === t.id && f.code === c)
+  const mkFrame = (kind, code, name, t, fc, trays, per, locKind) => {
+    const fr = {
+      id: newId(), projectId: project.id, kind, code, name, location: { kind: locKind, refId: locKind === 'Tower' ? t.id : 'Andheri POP', floorId: floor(t, fc)?.id ?? null },
+      trays, portsPerTray: per, ports: makePorts(trays, per), status: 'Installed', legacyName: '', history: [hist(by, 'Create', 'Seeded')],
+    }
+    _frames = [..._frames, fr]
+    return fr
+  }
+  const mkCable = (code, type, fiber, from, to, lengthM, shaftId) => {
+    const c = {
+      id: newId(), projectId: project.id, code, type, fiberCount: fiber, tubes: Math.ceil(fiber / 12), from, to, lengthM, ductId: null, shaftId: shaftId ?? null,
+      status: 'Tested', legacyName: '', tapPoints: [], history: [hist(by, 'Create', 'Seeded')], createdAt: nowIso(),
+    }
+    _cables = [..._cables, c]
+    _cores = [..._cores, ...buildCores(c.id, fiber)]
+    return c
+  }
+  const A = tower('A'), H1 = tower('H1')
+  syncShaftDucts()
+  const entry = (t, code) => { const d = { id: newId(), projectId: project.id, code, sizeMm: 40, use: 'BB', route: 'Building entry', shaftId: null, shaftDuctIndex: null, capacityCables: 10, legacyCables: 0, cables: [], status: 'Installed' }; _ducts = [..._ducts, d]; return d }
+  const inDuct = (cable, duct) => { _ducts = _ducts.map(d => (d.id === duct.id ? { ...d, cables: [...d.cables, cable.id] } : d)); _cables = _cables.map(c => (c.id === cable.id ? { ...c, ductId: duct.id } : c)) }
+  const shaftDuct = (t, sc) => { const sh = _shafts.find(s => s.towerId === t.id && s.code === sc); return { shaft: sh, duct: _ducts.find(d => d.shaftId === sh.id && d.use === 'BB') } }
+
+  const build = (t, towerCode, odfCode, fmsCode, fmsFloor, fdrCode, fdrFiber, fdrLen, fdrTrays, risers) => {
+    const odf = mkFrame('ODF', odfCode, `ODF ${odfCode.slice(4)} (POP side)`, t, 'GF', fdrTrays, 12, 'POP')
+    const fms = mkFrame('FMS', fmsCode, `FMS ${fmsCode.slice(4)} (tower base)`, t, fmsFloor, fdrTrays, 12, 'Tower')
+    const fdr = mkCable(fdrCode, 'Feeder', fdrFiber, { kind: 'Frame', refId: odf.id, portNo: null }, { kind: 'Frame', refId: fms.id, portNo: null }, fdrLen)
+    inDuct(fdr, entry(t, `D-${towerCode}-ENTRY-1`))
+    const fcores = getCores(fdr.id)
+    let n = 0
+    const s1s = _splitters.filter(s => s.level === 'S1' && s.location.refId === odfCode).sort((a, b) => a.code.localeCompare(b.code))
+    const rcables = risers.map(r => {
+      const { shaft, duct } = shaftDuct(t, r.shaft)
+      const rc = mkCable(r.code, 'Riser', r.fiber, { kind: 'Frame', refId: fms.id, portNo: null }, null, r.len, shaft.id)
+      inDuct(rc, duct)
+      return { ...r, cable: rc, next: 1 }
+    })
+    // Every FAT of the tower, in S1-output order, then the unparented ones.
+    const fats = _fats.filter(f => f.towerId === t.id).sort((a, b) => a.code.localeCompare(b.code))
+    const ordered = []
+    s1s.forEach(s1 => s1.outputs.forEach(o => { const f = o.toSplitterId && fats.find(x => x.s2SplitterId === o.toSplitterId); if (f) ordered.push({ fat: f, s1, output: o.no }) }))
+    fats.filter(f => !ordered.some(o => o.fat.id === f.id)).forEach(f => ordered.push({ fat: f, s1: null, output: null }))
+    ordered.forEach(({ fat, s1, output }) => {
+      n += 1
+      const fcore = fcores[n - 1]
+      const mountCode = _floors.find(f => f.id === fat.mountFloorId)?.code
+      const rr = rcables.find(r => r.floors.includes(mountCode))
+      const rcore = getCores(rr.cable.id)[rr.next - 1]
+      rr.next += 1
+      if (s1) wirePort(getFrame(odf.id), n, getCore(fcore.id), { s1Id: s1.id, output }, by)
+      wirePort(getFrame(fms.id), n, getCore(fcore.id), { riserCoreId: rcore.id }, by)
+      if (!s1) setCore({ ...getCore(fcore.id), state: 'Used' })
+      setCore({ ...getCore(rcore.id), bEnd: { kind: 'FAT', refId: fat.id, portNo: null }, state: 'Used' })
+      _cables = _cables.map(c => {
+        if (c.id !== rr.cable.id) return c
+        return { ...c, tapPoints: [...c.tapPoints, { fatId: fat.id, coreIds: [rcore.id] }], to: { kind: 'FAT', refId: fat.id, portNo: null } }
+      })
+    })
+    return { odf, fms, fdr, rcables }
+  }
+  const aFloors = ['01', '02', '03', '04', '05', '06', '07', '08', '09', '10']
+  const a = build(A, 'A', 'ODF-A-GF', 'FMS-A-B1', 'B1', 'FDR-A-01', 24, 120, 2, [{ code: 'RSR-A-S1-01', shaft: 'S1', fiber: 24, len: 48, floors: aFloors }])
+  const h = build(H1, 'H1', 'ODF-H1-GF', 'FMS-H1-GF', 'GF', 'FDR-H1-01', 12, 85, 1, [
+    { code: 'RSR-H1-S1-01', shaft: 'S1', fiber: 12, len: 42, floors: ['01', '02', '03', '04', '05'] },
+    { code: 'RSR-H1-S2-01', shaft: 'S2', fiber: 12, len: 42, floors: ['06', '07', '08', '09', '10'] },
+  ])
+  // Warnings to show: 1 faulty feeder core (carrying F07), 2 dark riser spares, an 85%-full duct.
+  const f7 = getCores(a.fdr.id)[6]
+  setCore({ ...getCore(f7.id), state: 'Faulty', faultReason: 'High loss on OTDR trace' })
+  _frames = _frames.map(f => (f.ports.some(p => p.coreId === f7.id) ? { ...f, ports: f.ports.map(p => (p.coreId === f7.id ? { ...p, state: 'Faulty' } : p)) } : f))
+  getCores(a.rcables[0].cable.id).slice(-2).forEach(c => setCore({ ...c, state: 'Dark' }))
+  const busy = shaftDuct(A, 'S1').duct
+  _ducts = _ducts.map(d => (d.id === busy.id ? { ...d, legacyCables: 16, capacityCables: 20 } : d))
+  _cables = _cables.map(c => (c.code === 'RSR-A-S1-01' ? { ...c, ductId: busy.id } : c))
 }
 
 // ── Excel import (F7) ────────────────────────────────────────────────────
@@ -2746,6 +3247,7 @@ function initSeed() {
   seedLocationTree()
   seedFats()
   seedSplitterTree()
+  seedPassivePlant()
   seedFtthLeads()
   seedImportData()
 }
