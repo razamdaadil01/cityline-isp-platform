@@ -7,7 +7,7 @@ import Modal from '../../components/ui/Modal'
 import { FormField, Textarea } from '../../components/ui/FormInputs'
 import {
   getFtthProject, subscribeFtth, setLifecycleStage, getCityName, LIFECYCLE_STAGES,
-  getTowers, getTowerSummary, getProjectCapacity,
+  getTowers, getTowerSummary, getProjectCapacity, getProjectFatSummary,
 } from '../../data/ftthStore'
 import { getSiteProject } from '../../data/projectStore'
 import { getPOP } from '../../data/popStore'
@@ -15,6 +15,7 @@ import hierarchyStore from '../../data/hierarchyStore'
 import { getCurrentUser } from '../../data/sessionStore'
 import { useMicroPermission } from '../../data/rolesStore'
 import FtthTowersTab from './FtthTowersTab'
+import FtthFatsTab from './FtthFatsTab'
 import { STAGE_BADGE, SERVICES_BADGE, formatDate, formatDateTime } from './ftthShared'
 
 const TABS = [
@@ -122,6 +123,7 @@ export default function FtthProjectDetail() {
 
   const towers = getTowers(project.id)
   const capacity = getProjectCapacity(project.id)
+  const fatSum = getProjectFatSummary(project.id)
   const area = project.areaRef ?? {}
   const areaText = [area.locality, area.area, area.district, area.state].filter(Boolean).join(', ')
 
@@ -241,6 +243,19 @@ export default function FtthProjectDetail() {
                 </div>
               </div>
               <div>
+                <h3 className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">FAT usage</h3>
+                <div className="rounded-lg border border-surface-border divide-y divide-surface-border">
+                  <InfoRow label="FATs">{fatSum.fats}</InfoRow>
+                  <InfoRow label="Ports used / total">{fatSum.used} / {fatSum.totalPorts} ({fatSum.utilPct}%)</InfoRow>
+                  <InfoRow label="Free · Faulty">{fatSum.free} · {fatSum.faulty}</InfoRow>
+                  <InfoRow label="FATs at warning">{fatSum.fatsWarn}</InfoRow>
+                  <InfoRow label="Drops over limit">{fatSum.dropsOver}</InfoRow>
+                  <div className="px-5 py-2.5">
+                    <Link to={`/ftth/projects/${project.id}/fats-ports`} className="text-xs text-brand-blue hover:underline">Open FATs &amp; Ports →</Link>
+                  </div>
+                </div>
+              </div>
+              <div>
                 <h3 className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">Links</h3>
                 <div className="flex flex-wrap gap-2">
                   {siteProject && <LinkChip to={`/projects/site/${siteProject.id}`} icon={FolderKanban}>Site Project: {siteProject.name}</LinkChip>}
@@ -268,7 +283,7 @@ export default function FtthProjectDetail() {
           </div>
         )}
         {activeSlug === 'towers-units' && <FtthTowersTab project={project} />}
-        {activeSlug === 'fats-ports' && <ComingNext title="FAT boxes and ports" />}
+        {activeSlug === 'fats-ports' && <FtthFatsTab project={project} />}
         {activeSlug === 'network' && <ComingNext title="OLT, PON and splitter network" />}
         {activeSlug === 'documents' && <ComingNext title="Project documents" />}
         {activeSlug === 'history' && <ComingNext title="Change history" />}
