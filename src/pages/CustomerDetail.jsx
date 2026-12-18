@@ -62,7 +62,7 @@ import CustomerFtthPath from '../components/ftth/CustomerFtthPath'
 import { syncPortToCustomerStatus } from '../utils/ftthFlow'
 import { getCurrentUser } from '../data/sessionStore'
 
-import { getCustomerNetworkPath } from '../data/ftthStore'
+import { getCustomerNetworkPath, getCustomerIllPath } from '../data/ftthStore'
 import {
   LineChart, Line, XAxis, YAxis, ResponsiveContainer, ReferenceLine, Tooltip as RechartTooltip,
 } from 'recharts'
@@ -3165,7 +3165,7 @@ function InventoryTab({ customer }) {
 
 function NetworkMapTab({ customer }) {
   // FTTH customers get the real path from ftthStore; the rest keep the legacy view below.
-  if (customer.ftth?.portId && getCustomerNetworkPath(customer.ftth)) return <CustomerFtthPath customer={customer} />
+  if ((customer.ftth?.circuitId && getCustomerIllPath(customer.ftth)) || (customer.ftth?.portId && getCustomerNetworkPath(customer.ftth))) return <CustomerFtthPath customer={customer} />
   const nodes = [
     { label: 'Customer CPE',    sub: customer.radius.macAddress, icon: Wifi,    color: 'text-brand-blue', bg: 'bg-brand-blue/10', active: true },
     { label: 'ONU / ONT',       sub: 'ZTE F670L · ZTEGCB3A12F4', icon: Radio,   color: 'text-emerald-600', bg: 'bg-emerald-50', active: true },
