@@ -13,7 +13,7 @@ import { changeCustomerPort, moveCustomerToFat, reportCustomerFault } from '../.
 import { getCurrentUser } from '../../data/sessionStore'
 import { useMicroPermission } from '../../data/rolesStore'
 
-const ICON = { premises: Home, drop: Cable, fat: Box, riser: Cable, feeder: Cable, fms: Layers, odf: Layers, shaft: Layers, pon: Split, olt: Server, site: MapPin }
+const ICON = { premises: Home, drop: Cable, fat: Box, riser: Cable, feeder: Cable, fms: Layers, odf: Layers, shaft: Layers, pon: Split, s1: Split, s2: Split, olt: Server, site: MapPin }
 const TONE = {
   ok: { ring: 'bg-emerald-50 text-emerald-600 border-emerald-200', chip: 'green', label: 'Healthy' },
   warn: { ring: 'bg-amber-50 text-amber-600 border-amber-300', chip: 'yellow', label: 'Warning' },
@@ -44,7 +44,8 @@ export default function CustomerFtthPath({ customer }) {
 
   const path = getCustomerNetworkPath(customer.ftth)
   if (!path) return null
-  const { hops, health, summary, port, fat, unit, project } = path
+  const { hops, health, summary, port, fat, unit, project, trace } = path
+  const BUDGET_CHIP = { Pass: 'green', Marginal: 'orange', Fail: 'red' }
   const open = name => { setF({}); setError(''); setModal(name) }
   const close = () => setModal('')
   const set = (k, v) => setF(x => ({ ...x, [k]: v }))
@@ -63,6 +64,8 @@ export default function CustomerFtthPath({ customer }) {
         <Badge variant="gray" size="sm">Unit {summary.unit}</Badge>
         <Badge variant="blue" size="sm">{summary.fatPort} · {port.state}</Badge>
         <Badge variant="purple" size="sm">{summary.pon}</Badge>
+        {trace && <Badge variant={BUDGET_CHIP[trace.budget.result]} size="sm">Budget {trace.budget.result} · margin {trace.budget.marginDb.toFixed(1)} dB</Badge>}
+        {trace && <Badge variant="cyan" size="sm">Rx expected {trace.expectedRxDbm.toFixed(1)} / measured {trace.measuredRxDbm != null ? trace.measuredRxDbm.toFixed(1) : '—'} dBm</Badge>}
         <Badge variant={TONE[health].chip} size="sm" dot>{TONE[health].label}</Badge>
       </div>
 
@@ -76,6 +79,7 @@ export default function CustomerFtthPath({ customer }) {
                 <p className="text-sm font-semibold text-gray-800">{h.title}</p>
                 <p className="text-xs text-gray-500 break-words">{h.sub}</p>
               </div>
+              {h.lossDb != null && <span className="text-[11px] font-mono text-gray-500 shrink-0 mt-1">{h.lossDb.toFixed(2)} dB</span>}
               {h.status !== 'ok' && <Badge variant={TONE[h.status].chip} size="sm">{TONE[h.status].label}</Badge>}
             </div>
           )

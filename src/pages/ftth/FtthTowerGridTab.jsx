@@ -2,7 +2,7 @@ import { useState, useEffect, useMemo } from 'react'
 import { useSearchParams, Link } from 'react-router-dom'
 import { Download } from 'lucide-react'
 import Button from '../../components/ui/Button'
-import { subscribeFtth, getFat, getFtthSettings, describePonPort } from '../../data/ftthStore'
+import { subscribeFtth, getFat, getFtthSettings, describePonPort, getFatBudget } from '../../data/ftthStore'
 import { useMicroPermission } from '../../data/rolesStore'
 import { exportWorkbook } from '../../utils/excelExport'
 import { FatDrawer, FatModal } from './FtthFatsTab'
@@ -20,12 +20,14 @@ const UNIT_DOT = { Passed: 'bg-gray-300', Lead: 'bg-amber-400', Connected: 'bg-e
 
 function fatTooltip(i) {
   const f = i.fat
+  const b = getFatBudget(f.id)
   return [
     f.code,
     `${describePonPort(f.linkedPonPortId) || 'No PON'}${f.linkedS1Label ? ` · ${f.linkedS1Label}` : ''}`,
     `${f.splitterRatio} · ${i.usage.used} of ${i.usage.capacity} ports used`,
     `Status: ${f.status}`,
     i.reading ? `Power: ${fmtDbm(i.reading.dbm)} @ ${i.reading.wavelengthNm} nm` : 'Power: no reading',
+    b ? `Expected at FAT: ${fmtDbm(b.expectedRxDbm)} · measured ${i.reading ? fmtDbm(i.reading.dbm) : 'none'} · budget ${b.result} (${b.marginDb.toFixed(1)} dB)` : '',
     i.dropsOver ? `Drops >${getFtthSettings().maxDropLengthM} m: ${i.dropsOver}` : '',
   ].filter(Boolean).join('\n')
 }

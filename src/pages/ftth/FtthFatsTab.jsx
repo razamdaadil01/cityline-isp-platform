@@ -8,7 +8,7 @@ import { FormField, Input, Select, Textarea } from '../../components/ui/FormInpu
 import {
   subscribeFtth, getFtthSettings, getTowers, getTower, getFloors, getFloor, getShafts, getUnits, getUnit,
   getFats, getFat, getFatPorts, getFatPort, getFatUsage, getProjectFatSummary, getProjectPonPorts, describePonPort,
-  previewFatCode, saveFat, deleteFat, setFatStatus, relinkFatPon, addPowerReading, setFatLabelVerified, getFreeS1Outputs, getFatFeed, getFatFiberFeed, fatActiveBlockers, markVerified, isUnverified,
+  previewFatCode, saveFat, deleteFat, setFatStatus, relinkFatPon, addPowerReading, setFatLabelVerified, getFreeS1Outputs, getFatFeed, getFatFiberFeed, getFatBudget, fatActiveBlockers, markVerified, isUnverified,
   reservePort, activatePort, suspendPort, resumePort, vacatePort, freePort, markPortFaulty, swapPort, isDropOverLimit,
   FAT_RATIOS, FAT_STAGES, FAT_PHYSICAL_PORTS, FAT_STATUSES, WAVELENGTHS_NM, USED_PORT_STATES,
 } from '../../data/ftthStore'
@@ -560,6 +560,20 @@ export function FatDrawer({ fatId, canManage, onClose, onEdit, onDeleted }) {
                 ))}
                 {!ff.complete && <span className="block text-xs text-amber-700 mt-0.5">Chain is incomplete.</span>}
                 {ff.faulty && <span className="block text-xs mt-0.5">A core on this path is faulty.</span>}
+              </p>
+            )
+          })()}
+        </Section>
+
+        <Section title="Budget">
+          {(() => {
+            const b = getFatBudget(fat.id)
+            if (!b) return null
+            const tone = b.result === 'Pass' ? 'text-green-700' : b.result === 'Marginal' ? 'text-orange-600' : 'text-red-600'
+            return (
+              <p className="text-sm text-gray-700">
+                <Link to={`/ftth/projects/${fat.projectId}/network?sub=trace&fat=${fat.id}`} className="text-brand-blue hover:underline">{b.totalLossDb.toFixed(1)} dB loss · margin {b.marginDb.toFixed(1)} dB · <span className={`font-medium ${tone}`}>{b.result}</span></Link>
+                {b.missing[0] && <span className="block text-xs text-red-600 mt-0.5">{b.missing[0]}</span>}
               </p>
             )
           })()}
