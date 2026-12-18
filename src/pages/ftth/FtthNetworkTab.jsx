@@ -3,6 +3,8 @@ import { Link, useSearchParams } from 'react-router-dom'
 import PassivePlantPanel from './FtthPassiveTab'
 import FtthTraceTab from './FtthTraceTab'
 import FtthIllTab from './FtthIllTab'
+import RiserView from '../../components/ftth/drawings/RiserView'
+import PopView from '../../components/ftth/drawings/PopView'
 import { ChevronRight, ChevronDown, Plus, Search, AlertTriangle, Server } from 'lucide-react'
 import Button from '../../components/ui/Button'
 import Badge from '../../components/ui/Badge'
@@ -345,13 +347,17 @@ function OltTab({ project, canDesign }) {
 export default function FtthNetworkTab({ project }) {
   const canDesign = useMicroPermission('FTTH', 'design')
   const [params] = useSearchParams()
-  const [sub, setSub] = useState(['passive', 'trace', 'olt', 'ill'].includes(params.get('sub')) ? params.get('sub') : 'tree')
+  const SUBS = ['tree', 'olt', 'passive', 'trace', 'ill', 'riser', 'pop']
+  const [sub, setSub] = useState(SUBS.includes(params.get('sub')) ? params.get('sub') : 'tree')
+  // Drawings link into other sub-tabs through ?sub=…; follow the URL when it changes.
+  const qs = params.toString()
+  useEffect(() => { const q = params.get('sub'); if (SUBS.includes(q)) setSub(q) }, [qs]) // eslint-disable-line react-hooks/exhaustive-deps
   const [, tick] = useState(0)
   useEffect(() => subscribeFtth(() => tick(n => n + 1)), [])
   return (
     <div className="p-6 space-y-5">
       <div className="flex gap-1 border-b border-surface-border">
-        {[['tree', 'Shared (PON) tree'], ['olt', 'OLT & PON'], ['passive', 'Passive plant'], ['trace', 'Trace & budget'], ['ill', 'Dedicated (ILL)']].map(([k, l]) => (
+        {[['tree', 'Shared (PON) tree'], ['olt', 'OLT & PON'], ['passive', 'Passive plant'], ['trace', 'Trace & budget'], ['ill', 'Dedicated (ILL)'], ['riser', 'Riser view'], ['pop', 'POP view']].map(([k, l]) => (
           <button key={k} onClick={() => setSub(k)}
             className={`px-4 py-2 text-sm font-medium -mb-px border-b-2 ${sub === k ? 'border-brand-blue text-brand-blue' : 'border-transparent text-gray-500 hover:text-gray-700'}`}>{l}</button>
         ))}
@@ -360,6 +366,8 @@ export default function FtthNetworkTab({ project }) {
       {sub === 'olt' && <OltTab project={project} canDesign={canDesign} />}
       {sub === 'trace' && <FtthTraceTab project={project} />}
       {sub === 'ill' && <FtthIllTab project={project} />}
+      {sub === 'riser' && <RiserView project={project} />}
+      {sub === 'pop' && <PopView project={project} />}
       {sub === 'passive' && <PassivePlantPanel project={project} canDesign={canDesign} />}
     </div>
   )

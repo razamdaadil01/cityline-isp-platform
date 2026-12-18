@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { getCustomer } from '../../data/customersData'
 import { Plus, Pencil, Trash2, Building, X, AlertTriangle, Layers3 } from 'lucide-react'
 import Button from '../../components/ui/Button'
@@ -458,6 +458,7 @@ export default function FtthTowersTab({ project }) {
   const canManage = useMicroPermission('FTTH', 'manageMasterData')
   const canEdit = useMicroPermission('FTTH', 'editProject')
   const canImport = useMicroPermission('FTTH', 'importData')
+  const navigate = useNavigate()
 
   const [, tick] = useState(0)
   useEffect(() => subscribeFtth(() => tick(n => n + 1)), [])
@@ -527,7 +528,10 @@ export default function FtthTowersTab({ project }) {
                 </div>
                 <div className="mt-2 h-1.5 rounded-full bg-gray-100 overflow-hidden"><div className="h-full bg-emerald-500" style={{ width: `${sm.connectedPct}%` }} /></div>
                 <div className="flex items-center justify-between mt-1">
-                  <span className="text-[11px] text-gray-500">{sm.connectedPct}% connected</span>
+                  <span className="flex items-center gap-2">
+                    <span className="text-[11px] text-gray-500">{sm.connectedPct}% connected</span>
+                    <button type="button" onClick={e => { e.stopPropagation(); navigate(`/ftth/projects/${project.id}/network?sub=riser&tower=${t.id}`) }} className="text-[11px] text-brand-blue hover:underline">Riser view</button>
+                  </span>
                   {canManage && (
                     <span className="flex items-center gap-1" onClick={e => e.stopPropagation()}>
                       <button title="Edit tower" onClick={() => setTowerModal({ open: true, tower: t })} className="p-1 text-gray-400 hover:text-brand-blue"><Pencil size={12} /></button>
