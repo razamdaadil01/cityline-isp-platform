@@ -14,6 +14,7 @@ import {
 import { getProduct, getProducts } from '../../data/productStore'
 import { getUsers } from '../../data/userStore'
 import { useMicroPermission } from '../../data/rolesStore'
+import { getFtthProjectBySiteProject, subscribeFtth } from '../../data/ftthStore'
 import { exportWorkbook } from '../../utils/excelExport'
 
 const STATUS_BADGE = {
@@ -484,12 +485,17 @@ export default function SiteProjectDetail() {
   // (preserve, don't narrow) rather than inventing an unapproved fourth
   // permission.
   const canAdvanceStatus = canUploadDocuments || canEditRevenueShare || canLogLabourCost
+  // FTTH Projects hand-off — see ftthStore.js. Pages may import it; this
+  // page only reads it and never writes FTTH data into the Site Project.
+  const canCreateFtth = useMicroPermission('FTTH', 'createProject')
+  const canViewFtth = useMicroPermission('FTTH', 'viewProjects')
 
   // Subscribing (without using the payload directly) just forces a
   // re-render whenever projectStore changes (mirrors HDDProjectDetail.jsx's
   // forceRerender pattern).
   const [, forceRerender] = useState(0)
   useEffect(() => subscribeProjects(() => forceRerender(n => n + 1)), [])
+  useEffect(() => subscribeFtth(() => forceRerender(n => n + 1)), [])
   const project = getSiteProject(id)
 
   const [selectedWorkOrder, setSelectedWorkOrder] = useState(null)
@@ -521,6 +527,8 @@ export default function SiteProjectDetail() {
   }
 
   const upcomingStatus = nextSiteStatus(project.status)
+  const isAcquiredOrLater = SITE_PROJECT_STATUSES.indexOf(project.status) >= SITE_PROJECT_STATUSES.indexOf('ACQUIRED')
+  const linkedFtth = getFtthProjectBySiteProject(project.id)
   function handleAdvanceStatus() {
     if (!upcomingStatus) return
     saveSiteProject({ ...project, status: upcomingStatus })
@@ -554,6 +562,22 @@ export default function SiteProjectDetail() {
                   className="inline-flex items-center gap-1 px-2 py-1 rounded-full border border-surface-border text-xs text-gray-500 hover:border-brand-blue hover:text-brand-blue transition-colors"
                 >
                   Advance to {upcomingStatus} <ChevronRight size={12} />
+                </button>
+              )}
+              {isAcquiredOrLater && linkedFtth && canViewFtth && (
+                <button
+                  onClick={() => navigate(`/ftth/projects/${linkedFtth.id}`)}
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-full border border-brand-blue/40 bg-brand-blue/5 text-xs text-brand-blue hover:bg-brand-blue/10 transition-colors"
+                >
+                  Open FTTH Project {linkedFtth.code} <ChevronRight size={12} />
+                </button>
+              )}
+              {isAcquiredOrLater && !linkedFtth && canCreateFtth && (
+                <button
+                  onClick={() => navigate(`/ftth/projects/new?fromSite=${encodeURIComponent(project.id)}`)}
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-full border border-brand-blue/40 bg-brand-blue/5 text-xs text-brand-blue hover:bg-brand-blue/10 transition-colors"
+                >
+                  <Plus size={12} /> Create FTTH Project
                 </button>
               )}
             </div>

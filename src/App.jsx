@@ -85,6 +85,9 @@ import POPWorkOrderDetail from './pages/POPWorkOrderDetail'
 import POPWorkOrderView from './pages/POPWorkOrderView'
 import POPReports from './pages/POPReports'
 import FibreNetwork from './pages/FibreNetwork'
+import FtthProjects from './pages/ftth/FtthProjects'
+import FtthProjectForm from './pages/ftth/FtthProjectForm'
+import FtthProjectDetail from './pages/ftth/FtthProjectDetail'
 import NetworkHierarchy from './pages/NetworkHierarchy'
 import NetworkHierarchyRegion from './pages/NetworkHierarchyRegion'
 import NetworkHierarchySite from './pages/NetworkHierarchySite'
@@ -258,6 +261,11 @@ export default function App() {
           <Route path="/network/tr069/:id"      element={<TR069Detail />} />
           <Route path="/network/tr069/:id/:tab" element={<TR069Detail />} />
           <Route path="/network/fibre" element={<FibreNetwork />} />
+          <Route path="/ftth/projects" element={<FtthProjects />} />
+          <Route path="/ftth/projects/new" element={<FtthProjectForm />} />
+          <Route path="/ftth/projects/:id/edit" element={<FtthProjectForm />} />
+          <Route path="/ftth/projects/:id" element={<FtthProjectDetail />} />
+          <Route path="/ftth/projects/:id/:tab" element={<FtthProjectDetail />} />
           <Route path="/network/hierarchy" element={<NetworkHierarchy />} />
           <Route path="/network/hierarchy/:regionId" element={<NetworkHierarchyRegion />} />
           <Route path="/network/hierarchy/sites/:siteId" element={<NetworkHierarchySite />} />

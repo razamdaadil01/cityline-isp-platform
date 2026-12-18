@@ -108,6 +108,7 @@ const NAV_ITEMS = [
   { label: 'Jaze Servers',     icon: Server,          to: '/network/servers'           },
   { label: 'TR-069 / ACS',     icon: Cpu,             to: '/network/tr069'             },
   { label: 'Fibre Network',    icon: GitBranch,       to: '/network/fibre'             },
+  { label: 'FTTH Projects',    icon: Building2,       to: '/ftth/projects'             },
   { label: 'Site Manager',     icon: Layers,          to: '/network/hierarchy'         },
   {
     label: 'POP Management',   icon: MapPin,          to: '/network/pops',
@@ -168,6 +169,7 @@ export default function Sidebar({ collapsed }) {
   const user = useSession()
   const [overdueCount, setOverdueCount] = useState(() => getTasks().filter(isOverdue).length)
   const canViewTasks = useMicroPermission('Tasks', 'viewTasks')
+  const canViewFtth = useMicroPermission('FTTH', 'viewProjects')
 
   useEffect(() => {
     return subscribeTasks(tasks => setOverdueCount(tasks.filter(isOverdue).length))
@@ -178,6 +180,7 @@ export default function Sidebar({ collapsed }) {
 
   const visibleNavItems = NAV_ITEMS.filter(item => {
     if (item.label === 'Tasks') return canViewTasks
+    if (item.label === 'FTTH Projects') return canViewFtth
     return true
   })
 
