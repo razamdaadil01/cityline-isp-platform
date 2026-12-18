@@ -691,6 +691,8 @@ function seedLocationTree() {
     const h = seedTower(mum1.id, { code: 'H1', name: 'Tower H1', status: 'Planned', entryGeo: { lat: 19.1133, lng: 72.8701 } },
       { floorsBelow: 0, floorsAbove: 10, hasTerrace: false })
     seedUnitsOnFloors(h, upper, 16, '{TOWER}-{FLOOR}{NN}', 'Flat', seedStatus)
+    // 4 shops on the ground floor with no FAT yet — shows as an uncovered floor in the Tower Grid.
+    seedUnitsOnFloors(h, ['GF'], 4, '{TOWER}-{FLOOR}{NN}', 'Shop', null)
     seedShaft(h, 'S1', 'LV vertical', 'GF', '10', [{ sizeMm: 40, use: 'BB' }])
     seedShaft(h, 'S2', 'LV vertical', 'GF', '10', [{ sizeMm: 40, use: 'BB' }])
   }
