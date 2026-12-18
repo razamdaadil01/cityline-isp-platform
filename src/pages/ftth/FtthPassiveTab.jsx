@@ -12,6 +12,9 @@ import {
   CABLE_FIBER_COUNTS, CABLE_STATUSES,
 } from '../../data/ftthStore'
 import { getCurrentUser } from '../../data/sessionStore'
+import { useMicroPermission } from '../../data/rolesStore'
+import { AuditHistoryLink } from '../../components/ftth/AuditTrail'
+import { assertFtthPerm, canFtth } from '../../utils/ftthAccess'
 
 const by = () => getCurrentUser()?.name ?? 'System'
 const pad2 = v => String(v).padStart(2, '0')
@@ -86,7 +89,7 @@ function FaultyModal({ core, isOpen, onClose }) {
   const [error, setError] = useState('')
   useEffect(() => { if (isOpen) { setReason(''); setError('') } }, [isOpen])
   if (!core) return null
-  function submit() { try { markCoreFaulty(core.id, reason, by()); onClose() } catch (e) { setError(e.message) } }
+  function submit() { if (!canFtth('design') && !assertFtthPerm('faultOps', 'mark a core faulty')) return; try { markCoreFaulty(core.id, reason, by()); onClose() } catch (e) { setError(e.message) } }
   return (
     <Modal isOpen={isOpen} onClose={onClose} title={`Mark core faulty — ${describeCore(core)}`} size="sm"
       footer={<><Button variant="secondary" size="sm" onClick={onClose}>Cancel</Button><Button variant="danger" size="sm" onClick={submit}>Mark faulty</Button></>}>
@@ -105,7 +108,7 @@ function ReassignModal({ core, isOpen, onClose }) {
   useEffect(() => { if (isOpen) { setToId(''); setReason(''); setError('') } }, [isOpen])
   if (!core) return null
   const free = getCores(core.cableId).filter(c => c.state === 'Free')
-  function submit() { try { reassignCore(core.id, toId, reason, by()); onClose() } catch (e) { setError(e.message) } }
+  function submit() { if (!canFtth('design') && !assertFtthPerm('faultOps', 'swap a core to spare')) return; try { reassignCore(core.id, toId, reason, by()); onClose() } catch (e) { setError(e.message) } }
   return (
     <Modal isOpen={isOpen} onClose={onClose} title={`Re-assign core — ${describeCore(core)}`} size="md"
       footer={<><Button variant="secondary" size="sm" onClick={onClose}>Cancel</Button><Button size="sm" onClick={submit}>Re-assign</Button></>}>
@@ -282,6 +285,8 @@ function FramesPanel({ project, canDesign }) {
 // ── Cables ───────────────────────────────────────────────────────────────
 
 function CablesPanel({ project, canDesign }) {
+  // faultOps: fault closure / core swap to spare without full design rights
+  const canFault = useMicroPermission('FTTH', 'faultOps')
   const [params] = useSearchParams()
   const [open, setOpen] = useState(() => new Set(params.get('cable') ? [params.get('cable')] : []))
   const [add, setAdd] = useState(false)
@@ -304,7 +309,7 @@ function CablesPanel({ project, canDesign }) {
                 <Fragment key={c.id}>
                   <tr className="cursor-pointer hover:bg-blue-50/40" onClick={() => toggle(c.id)}>
                     <td className="px-3 py-2.5 text-gray-400">{isOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}</td>
-                    <td className="px-4 py-2.5 font-mono text-xs font-semibold text-brand-blue">{c.code}</td>
+                    <td className="px-4 py-2.5 font-mono text-xs font-semibold text-brand-blue">{c.code} <AuditHistoryLink objectType="Cable" objectId={c.id} label={c.code} className="ml-1 font-sans font-normal" /></td>
                     <td className="px-4 py-2.5 text-gray-600">{c.type}</td>
                     <td className="px-4 py-2.5 text-gray-600">{c.fiberCount}F</td>
                     <td className="px-4 py-2.5 text-xs text-gray-600">{getFrame(c.from.refId)?.code} → {c.to?.kind === 'Frame' ? getFrame(c.to.refId)?.code : c.tapPoints.length ? `${c.tapPoints.length} FAT(s)` : '—'}</td>
@@ -335,8 +340,8 @@ function CablesPanel({ project, canDesign }) {
                               <td className="text-gray-600">{describeCoreEnd(k.bEnd)}</td>
                               <td className="text-gray-600">{describeCarries(k) || '—'}{k.state === 'Faulty' && k.faultReason ? <span className="block text-red-600">{k.faultReason}</span> : null}</td>
                               <td className="text-right whitespace-nowrap">
-                                {canDesign && k.state !== 'Faulty' && k.state !== 'Dark' && <button className="text-red-600 hover:underline mr-3" onClick={() => setFaulty({ open: true, core: k })}>Mark faulty</button>}
-                                {canDesign && (k.state === 'Used' || k.state === 'Faulty') && (k.aEnd || k.bEnd) && <button className="text-brand-blue hover:underline" onClick={() => setRe({ open: true, core: k })}>Re-assign core</button>}
+                                {(canDesign || canFault) && k.state !== 'Faulty' && k.state !== 'Dark' && <button className="text-red-600 hover:underline mr-3" onClick={() => setFaulty({ open: true, core: k })}>Mark faulty</button>}
+                                {(canDesign || canFault) && (k.state === 'Used' || k.state === 'Faulty') && (k.aEnd || k.bEnd) && <button className="text-brand-blue hover:underline" onClick={() => setRe({ open: true, core: k })}>Re-assign core</button>}
                               </td>
                             </tr>
                           ))}

@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo } from 'react'
+import { canFtth } from '../../utils/ftthAccess'
 import { Link } from 'react-router-dom'
 import { MapContainer, TileLayer, Marker, Popup, Polyline, useMap } from 'react-leaflet'
 import { Navigation, ExternalLink, Info, X, Route, MapPinOff } from 'lucide-react'
@@ -26,7 +27,10 @@ function Fit({ points }) {
 export default function FtthField() {
   const canView = useMicroPermission('FTTH', 'viewProjects')
   const me = engineerForUser(getCurrentUser())
-  const [engId, setEngId] = useState((me ?? FIELD_ENGINEERS[0])?.id ?? '')
+  // An installation engineer (install key, no all-projects scope) sees only their own jobs.
+  const ownOnly = canFtth('install') && !canFtth('viewAllProjects') && !!me
+  const [engPick, setEngId] = useState((me ?? FIELD_ENGINEERS[0])?.id ?? '')
+  const engId = ownOnly ? me.id : engPick
   const [date, setDate] = useState(todayIso())
   const [optimise, setOptimise] = useState(false)
   const [drawer, setDrawer] = useState(null)
@@ -50,9 +54,11 @@ export default function FtthField() {
           <p className="text-sm text-gray-500">The day's FTTH installations and tickets for one engineer, on the map in visit order.</p>
         </div>
         <div className="flex flex-wrap items-end gap-3">
-          <div className="w-52"><label className="block text-xs font-medium text-gray-600 mb-1">Engineer</label>
-            <Select value={engId} onChange={e => setEngId(e.target.value)}>{FIELD_ENGINEERS.map(e => <option key={e.id} value={e.id}>{e.name}</option>)}</Select>
-          </div>
+          {ownOnly
+            ? <div className="text-sm text-gray-600 pb-2">Showing your jobs · <span className="font-medium text-gray-800">{me.name}</span></div>
+            : <div className="w-52"><label className="block text-xs font-medium text-gray-600 mb-1">Engineer</label>
+              <Select value={engId} onChange={e => setEngId(e.target.value)}>{FIELD_ENGINEERS.map(e => <option key={e.id} value={e.id}>{e.name}</option>)}</Select>
+            </div>}
           <div><label className="block text-xs font-medium text-gray-600 mb-1">Date</label><Input type="date" value={date} onChange={e => setDate(e.target.value)} /></div>
           <Button size="sm" variant={optimise ? 'primary' : 'secondary'} icon={<Route size={14} />} onClick={() => setOptimise(o => !o)}>{optimise ? 'Optimised order' : 'Optimise order'}</Button>
         </div>

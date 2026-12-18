@@ -18,8 +18,9 @@ const BAR = { green: 'bg-emerald-500', amber: 'bg-amber-500', red: 'bg-red-500' 
 const HATCH = { backgroundImage: 'repeating-linear-gradient(45deg, #e5e7eb 0, #e5e7eb 1px, transparent 1px, transparent 7px)' }
 const UNIT_DOT = { Passed: 'bg-gray-300', Lead: 'bg-amber-400', Connected: 'bg-emerald-500', Disconnected: 'bg-red-500' }
 
-function fatTooltip(i) {
+function fatTooltip(i, net = true) {
   const f = i.fat
+  if (!net) return `${f.shortLabel ?? f.code}\n${i.usage.used} of ${i.usage.capacity} ports used\nFree: ${i.usage.capacity - i.usage.used}`
   const b = getFatBudget(f.id)
   return [
     f.code,
@@ -42,11 +43,14 @@ function Toggle({ label, checked, onChange }) {
 
 export default function FtthTowerGridTab({ project }) {
   const canManage = useMicroPermission('FTTH', 'manageFat')
+  // Without viewNetworkDetail (e.g. sales) the grid shows counts only: no PON, power or FAT drawer.
+  const net = useMicroPermission('FTTH', 'viewNetworkDetail')
   const [params, setParams] = useSearchParams()
   const [, tick] = useState(0)
   useEffect(() => subscribeFtth(() => tick(n => n + 1)), [])
 
-  const [showPower, setShowPower] = useState(true)
+  const [showPowerOpt, setShowPower] = useState(true)
+  const showPower = net && showPowerOpt
   const [showConn, setShowConn] = useState(true)
   const [highlight, setHighlight] = useState(false)
   const [hidden, setHidden] = useState([]) // tower ids switched off
@@ -56,7 +60,7 @@ export default function FtthTowerGridTab({ project }) {
   const model = buildGridModel(project.id)
   const towers = model.towers.filter(t => !hidden.includes(t.tower.id))
   const openId = params.get('fat')
-  const openFat = id => setParams(id ? { fat: id } : {}, { replace: true })
+  const openFat = id => { if (net) setParams(id ? { fat: id } : {}, { replace: true }) }
   const warnPct = getFtthSettings().fatWarnPct
   const dim = ok => (highlight && !ok ? 'opacity-25' : '')
 
@@ -84,7 +88,7 @@ export default function FtthTowerGridTab({ project }) {
 
   function FatChip({ i }) {
     return (
-      <button type="button" title={fatTooltip(i)} onClick={e => { e.stopPropagation(); openFat(i.fat.id) }}
+      <button type="button" title={fatTooltip(i, net)} onClick={e => { e.stopPropagation(); openFat(i.fat.id) }}
         className={`w-full text-left rounded border px-1.5 py-1 ${CHIP[i.color]} ${dim(i.issue)} ${openId === i.fat.id ? 'ring-2 ring-brand-blue' : ''}`}>
         <span className="block font-mono text-[11px] font-bold leading-tight">{i.fat.shortLabel}</span>
         <span className="flex items-center justify-between gap-1 mt-0.5">
@@ -102,7 +106,7 @@ export default function FtthTowerGridTab({ project }) {
   return (
     <div className="p-6 space-y-4">
       <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
-        <Toggle label="Show power readings" checked={showPower} onChange={setShowPower} />
+        {net && <Toggle label="Show power readings" checked={showPower} onChange={setShowPower} />}
         <Toggle label="Show connected counts" checked={showConn} onChange={setShowConn} />
         <Toggle label="Highlight issues" checked={highlight} onChange={setHighlight} />
         <div className="flex items-center gap-1.5 flex-wrap">
@@ -224,7 +228,7 @@ export default function FtthTowerGridTab({ project }) {
         </>
       )}
 
-      {openId && getFat(openId) && (
+      {net && openId && getFat(openId) && (
         <FatDrawer fatId={openId} canManage={canManage} onClose={() => openFat(null)} onEdit={fat => setFatModal({ open: true, fat })} onDeleted={() => openFat(null)} />
       )}
       <FatModal project={project} fat={fatModal.fat} isOpen={fatModal.open} onClose={() => setFatModal({ open: false, fat: null })} onSaved={f => openFat(f.id)} />

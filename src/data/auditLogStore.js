@@ -125,10 +125,70 @@ export function subscribeAuditLogs(fn) {
 // etc.) so an entry is written whenever the underlying action actually
 // happens, never left to a UI component to remember to call. Always
 // prepends (newest first), matching the seed's own sort order.
-export function logAudit({ user, action, module, details, ip, device, customerId }) {
+export const AUDIT_OBJECT_TYPES = ['Project', 'Tower', 'Floor', 'Shaft', 'Unit', 'FAT', 'Port', 'Splitter', 'Frame', 'Cable', 'Core', 'Duct', 'Circuit', 'DesignVersion', 'BoM', 'Settings']
+export const AUDIT_SOURCES = ['Screen', 'Import', 'API', 'System']
+
+// Rows for one object (FTTH object-level "History" links) — newest first.
+export function getAuditLogsByObject(objectType, objectId) {
+  return _logs.filter(e => e.objectType === objectType && e.objectId === objectId)
+}
+
+// Generic field-level diff of two plain records → [{ field, old, new }].
+// Shallow + nested objects up to `depth` levels (dotted paths); arrays of
+// primitives compare as joined strings, arrays of objects element-wise by
+// index. Keys in `ignore` (e.g. history, updatedAt) are skipped. Pure — knows
+// nothing about any module, so ftthStore can use it without a circular import.
+const show = v => v === undefined || v === null || v === '' ? '—' : typeof v === 'object' ? JSON.stringify(v) : String(v)
+export function diffObjects(a, b, { ignore = [], depth = 2, max = 60 } = {}) {
+  const out = []
+  const skip = new Set(ignore)
+  const walk = (x, y, path, d) => {
+    if (out.length >= max) return
+    const keys = new Set([...Object.keys(x ?? {}), ...Object.keys(y ?? {})])
+    for (const k of keys) {
+      if (skip.has(k)) continue
+      const field = path ? `${path}.${k}` : k
+      const ov = x?.[k], nv = y?.[k]
+      if (ov === nv) continue
+      const isObj = v => v && typeof v === 'object' && !Array.isArray(v)
+      if (isObj(ov) && isObj(nv) && d < depth) { walk(ov, nv, field, d + 1); continue }
+      if (Array.isArray(ov) && Array.isArray(nv)) {
+        if (ov.every(i => typeof i !== 'object') && nv.every(i => typeof i !== 'object')) {
+          if (ov.join(', ') !== nv.join(', ')) out.push({ field, old: show(ov.join(', ')), new: show(nv.join(', ')) })
+          continue
+        }
+        if (d < depth) {
+          const n = Math.max(ov.length, nv.length)
+          for (let i = 0; i < n; i++) {
+            if (JSON.stringify(ov[i]) === JSON.stringify(nv[i])) continue
+            if (isObj(ov[i]) && isObj(nv[i])) walk(ov[i], nv[i], `${field}[${i + 1}]`, d + 1)
+            else out.push({ field: `${field}[${i + 1}]`, old: show(ov[i]), new: show(nv[i]) })
+          }
+          continue
+        }
+      }
+      if (JSON.stringify(ov) === JSON.stringify(nv)) continue
+      out.push({ field, old: show(ov), new: show(nv) })
+    }
+  }
+  walk(a, b, '', 0)
+  return out.slice(0, max)
+}
+
+// The real write path — called directly from inside other stores'
+// create/edit functions (productStore.js, vendorStore.js, purchaseStore.js,
+// etc.) so an entry is written whenever the underlying action actually
+// happens, never left to a UI component to remember to call. Always
+// prepends (newest first), matching the seed's own sort order.
+// Optional FTTH-style fields (all backwards compatible — existing callers
+// don't pass them): objectType / objectId / objectCode identify the changed
+// network object, `changes` is [{field, old, new}], `source` is
+// 'Screen' | 'Import' | 'API' | 'System', `projectId` scopes the row to a
+// project, and `timestamp` ('YYYY-MM-DD HH:mm:ss') back-dates seed rows.
+export function logAudit({ user, action, module, details, ip, device, customerId, objectType, objectId, objectCode, changes, source, projectId, timestamp }) {
   const entry = {
     id: `LOG-${String(_nextSeq++).padStart(5, '0')}`,
-    timestamp: new Date().toISOString().replace('T', ' ').slice(0, 19),
+    timestamp: timestamp || new Date().toISOString().replace('T', ' ').slice(0, 19),
     user: user || 'admin@cityline.in',
     action,
     module,
@@ -136,8 +196,12 @@ export function logAudit({ user, action, module, details, ip, device, customerId
     ip: ip || '—',
     device: device || '—',
     ...(customerId ? { customerId } : {}),
+    ...(objectType ? { objectType, objectId, objectCode } : {}),
+    ...(changes?.length ? { changes } : {}),
+    ...(source ? { source } : {}),
+    ...(projectId ? { projectId } : {}),
   }
-  _logs = [entry, ..._logs]
+  _logs = timestamp ? [entry, ..._logs].sort((x, y) => y.timestamp.localeCompare(x.timestamp)) : [entry, ..._logs]
   notify()
   return entry
 }

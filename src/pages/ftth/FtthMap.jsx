@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo } from 'react'
+import { visibleProjects } from '../../utils/ftthAccess'
 import { Link, useSearchParams } from 'react-router-dom'
 import { MapContainer, TileLayer, CircleMarker, Marker, Popup, Polyline, useMap, useMapEvents } from 'react-leaflet'
 import { Search, MapPinOff, Layers, AlertTriangle } from 'lucide-react'
@@ -46,7 +47,7 @@ export default function FtthMap() {
   const [searchMsg, setSearchMsg] = useState('')
 
   const model = buildMapModel({ stage, band, onlyFaults, projectId })
-  const projects = getFtthProjects()
+  const projects = visibleProjects(getFtthProjects())
 
   // fit to everything that has a point whenever the scope changes
   const bounds = useMemo(() => {

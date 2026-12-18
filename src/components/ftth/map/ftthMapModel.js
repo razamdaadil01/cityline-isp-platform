@@ -1,5 +1,6 @@
 // Pure helpers for the FTTH network map and the field-engineer view. They read ftthStore
 // (plus tickets / installations / customers) and return plain objects for the map components.
+import { visibleProjects } from '../../../utils/ftthAccess'
 import {
   getFtthProjects, getFtthProject, getProjectCapacity, getProjectFatSummary, getPonSummaries, getFats, getFatPorts, getFatUsage,
   getFatGis, getPopGeo, getChambers, getUplinkRoutes, getUplinkDiversity, getSwitches, getIllCircuits, getTowers, getTower, getFloor,
@@ -29,7 +30,7 @@ function portIndex(projectIds) {
   return m
 }
 
-export function ftthTickets(projectIds = getFtthProjects().map(p => p.id)) {
+export function ftthTickets(projectIds = visibleProjects(getFtthProjects()).map(p => p.id)) {
   const idx = portIndex(projectIds)
   const cust = new Map(getAllCustomers().map(c => [c.id, c]))
   return getTickets().map(t => {
@@ -44,7 +45,7 @@ export function ftthTickets(projectIds = getFtthProjects().map(p => p.id)) {
 
 export function buildMapModel({ stage = '', band = '', onlyFaults = false, projectId = '' } = {}) {
   const S = getFtthSettings()
-  const allProjects = getFtthProjects()
+  const allProjects = visibleProjects(getFtthProjects())
   const scoped = projectId ? allProjects.filter(p => p.id === projectId) : allProjects
   const tix = ftthTickets(allProjects.map(p => p.id)).filter(x => x.open)
   const faultsByFat = new Map(), faultsByProject = new Map()
@@ -130,7 +131,7 @@ export function searchMap(model, q) {
   if (fat) return { lat: fat.lat, lng: fat.lng, zoom: 19, label: `FAT ${fat.code}`, fatId: fat.id }
   const cust = getAllCustomers().find(c => String(c.id).toLowerCase() === s)
   if (cust) {
-    const hit = [...portIndex(getFtthProjects().map(p => p.id)).entries()].find(([id]) => String(id).toLowerCase() === s)?.[1]
+    const hit = [...portIndex(visibleProjects(getFtthProjects()).map(p => p.id)).entries()].find(([id]) => String(id).toLowerCase() === s)?.[1]
     const g = hit ? getFatGis(hit.fat) : null
     if (g) return { lat: g.lat, lng: g.lng, zoom: 19, label: `${cust.name} · FAT ${hit.fat.shortLabel}`, fatId: hit.fat.id }
   }
@@ -148,7 +149,7 @@ const PRIO = { High: 'red', Medium: 'amber', Low: 'green', P1: 'red', P2: 'red',
 
 export function buildFieldJobs(engineer, date) {
   if (!engineer) return { jobs: [], start: null }
-  const projectIds = getFtthProjects().map(p => p.id)
+  const projectIds = visibleProjects(getFtthProjects()).map(p => p.id)
   const jobs = []
   const place = fat => {
     const g = getFatGis(fat)

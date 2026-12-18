@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo, useRef } from 'react'
+import { assertFtthPerm } from '../../utils/ftthAccess'
 import { useParams, Link } from 'react-router-dom'
 import { Upload, Download, FileSpreadsheet, Check, ArrowLeft, Undo2, Search } from 'lucide-react'
 import Button from '../../components/ui/Button'
@@ -176,6 +177,7 @@ export default function FtthImport() {
   const setCol = (i, key) => setColMap(prev => prev.map((k, j) => (j === i ? key : key && k === key ? '' : k)))
 
   function runImport() {
+    if (!assertFtthPerm('importData', 'run a bulk import')) return
     setStep(3); setProgress(0); setError('')
     const items = rows.map(r => ({ rowNo: r.rowNo, values: r.values }))
     let batch

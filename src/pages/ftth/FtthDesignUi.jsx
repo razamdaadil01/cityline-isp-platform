@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react'
+import { assertFtthPerm } from '../../utils/ftthAccess'
 import { Link } from 'react-router-dom'
 import Button from '../../components/ui/Button'
 import Badge from '../../components/ui/Badge'
@@ -42,9 +43,9 @@ export function DesignCard({ project }) {
         </div>
         {error && <div className="px-5 py-2 text-xs text-red-600">{error}</div>}
         <div className="px-5 py-2.5 flex flex-wrap gap-2 items-center">
-          {latest.status === 'Draft' && canDesign && <Button size="xs" variant="primary" onClick={() => act(() => submitDesignVersion(project.id, by()))}>Submit v{latest.no} for review</Button>}
+          {latest.status === 'Draft' && canDesign && <Button size="xs" variant="primary" onClick={() => assertFtthPerm('design', 'submit a design') && act(() => submitDesignVersion(project.id, by()))}>Submit v{latest.no} for review</Button>}
           {latest.status === 'In review' && canApprove && <>
-            <Button size="xs" variant="primary" onClick={() => act(() => approveDesignVersion(project.id, by()))}>Approve v{latest.no}</Button>
+            <Button size="xs" variant="primary" onClick={() => assertFtthPerm('approve', 'approve a design') && act(() => approveDesignVersion(project.id, by()))}>Approve v{latest.no}</Button>
             <Button size="xs" variant="secondary" onClick={() => setReject({ open: true, reason: '' })}>Reject</Button>
           </>}
           {latest.status === 'In review' && !canApprove && <span className="text-xs text-gray-400">Waiting for the project head to approve.</span>}
@@ -53,7 +54,7 @@ export function DesignCard({ project }) {
       </div>
       <Modal isOpen={reject.open} onClose={() => setReject(r => ({ ...r, open: false }))} title={`Reject design v${latest.no}`} size="sm"
         footer={<><Button variant="secondary" size="sm" onClick={() => setReject(r => ({ ...r, open: false }))}>Cancel</Button>
-          <Button size="sm" variant="danger" onClick={() => act(() => { rejectDesignVersion(project.id, reject.reason, by()); setReject({ open: false, reason: '' }) })}>Reject</Button></>}>
+          <Button size="sm" variant="danger" onClick={() => assertFtthPerm('approve', 'reject a design') && act(() => { rejectDesignVersion(project.id, reject.reason, by()); setReject({ open: false, reason: '' }) })}>Reject</Button></>}>
         <FormField label="Reason" required><Textarea rows={3} value={reject.reason} onChange={e => setReject(r => ({ ...r, reason: e.target.value }))} /></FormField>
       </Modal>
     </div>

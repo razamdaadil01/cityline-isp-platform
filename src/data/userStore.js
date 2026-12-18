@@ -189,6 +189,47 @@ const INITIAL_USERS = [
     branch: 'CNPL-009', zone: 'Andheri East',
     departmentId: 'DEPT-001',
   },
+  // u16-u20: FTTH role-matrix demo users (spec §7.4) — one per new FTTH role.
+  {
+    id: 'u16', name: 'Rohit Sharma', email: 'rohit@cityline.in', phone: '9812346001',
+    password: hashPassword('password123'),
+    role: 'ftth_sales', status: 'active',
+    memberSince: '2025-04-01', leadsAssigned: 0,  followupsTotal: 0,
+    initials: 'RS', color: 'bg-emerald-500',
+    departmentId: 'DEPT-004',
+  },
+  {
+    id: 'u17', name: 'Kavya Iyer', email: 'kavya@cityline.in', phone: '9812346002',
+    password: hashPassword('password123'),
+    role: 'ftth_planner', status: 'active',
+    memberSince: '2025-04-01', leadsAssigned: 0,  followupsTotal: 0,
+    initials: 'KI', color: 'bg-purple-500',
+    departmentId: 'DEPT-001',
+  },
+  {
+    id: 'u18', name: 'Anil Kapoor', email: 'anil@cityline.in', phone: '9812346003',
+    password: hashPassword('password123'),
+    role: 'ftth_head', status: 'active',
+    memberSince: '2025-04-01', leadsAssigned: 0,  followupsTotal: 0,
+    initials: 'AK', color: 'bg-navy',
+    departmentId: 'DEPT-004',
+  },
+  {
+    id: 'u19', name: 'Neha Verma', email: 'neha.noc@cityline.in', phone: '9812346004',
+    password: hashPassword('password123'),
+    role: 'ftth_noc', status: 'active',
+    memberSince: '2025-04-01', leadsAssigned: 0,  followupsTotal: 0,
+    initials: 'NV', color: 'bg-sky-500',
+    departmentId: 'DEPT-001',
+  },
+  {
+    id: 'u20', name: 'Sanjay Rao', email: 'sanjay.stores@cityline.in', phone: '9812346005',
+    password: hashPassword('password123'),
+    role: 'ftth_stores', status: 'active',
+    memberSince: '2025-04-01', leadsAssigned: 0,  followupsTotal: 0,
+    initials: 'SR', color: 'bg-amber-500',
+    departmentId: 'DEPT-004',
+  },
 ]
 
 let _users = [...INITIAL_USERS]

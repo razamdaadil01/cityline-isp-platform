@@ -2,19 +2,21 @@ import { useState, useEffect, Fragment } from 'react'
 import ProjectMapCard from '../../components/ftth/map/ProjectMapCard'
 import DrawingThumbnails from '../../components/ftth/drawings/DrawingThumbnails'
 import { useParams, useNavigate, Link } from 'react-router-dom'
-import { ArrowLeft, Pencil, ChevronRight, Check, FolderKanban, MapPin, Layers, Construction, FileSpreadsheet, BarChart2 } from 'lucide-react'
+import { ArrowLeft, Pencil, ChevronRight, Check, FolderKanban, MapPin, Layers, Construction, FileSpreadsheet, BarChart2, Lock, Users, Trash2, Plus } from 'lucide-react'
 import Button from '../../components/ui/Button'
 import Badge from '../../components/ui/Badge'
 import Modal from '../../components/ui/Modal'
-import { FormField, Textarea } from '../../components/ui/FormInputs'
+import { FormField, Textarea, Select } from '../../components/ui/FormInputs'
 import {
   getFtthProject, subscribeFtth, setLifecycleStage, getCityName, LIFECYCLE_STAGES,
-  getProjectCapacity, getProjectFatSummary, getDataQuality, getPonSummaries, getPassiveSummary, getBudgetSummary,
+  getProjectCapacity, getProjectFatSummary, getDataQuality, getPonSummaries, getPassiveSummary, getBudgetSummary, setProjectTeam,
 } from '../../data/ftthStore'
 import { getSiteProject } from '../../data/projectStore'
 import { getPOP } from '../../data/popStore'
 import hierarchyStore from '../../data/hierarchyStore'
 import { getCurrentUser } from '../../data/sessionStore'
+import { getActiveUsers } from '../../data/userStore'
+import { projectVisible, assertFtthPerm } from '../../utils/ftthAccess'
 import { useMicroPermission } from '../../data/rolesStore'
 import FtthTowersTab from './FtthTowersTab'
 import FtthFatsTab from './FtthFatsTab'
@@ -39,6 +41,67 @@ const TABS = [
   { label: 'Documents',       slug: 'documents' },
   { label: 'History',         slug: 'history' },
 ]
+
+// Tabs that need network detail (Sales / counts-only roles don't get them).
+const NET_TABS = ['towers-units', 'fats-ports', 'network', 'validation', 'history']
+const TEAM_ROLES = ['Planner', 'Project head', 'Installation engineer', 'Support engineer', 'NOC', 'Stores', 'Sales']
+
+function NoAccess({ what }) {
+  return (
+    <div className="py-16 text-center">
+      <Lock size={32} className="mx-auto mb-2 text-gray-200" />
+      <p className="text-sm font-medium text-gray-600">You don't have access to {what}</p>
+      <p className="text-xs text-gray-400 mt-1">Ask a project head or admin if you need this for your work.</p>
+    </div>
+  )
+}
+
+// Project team (spec §7.4): who is on this project. Drives scoping for users
+// without the all-projects permission. Editable with editProject.
+function ProjectTeamCard({ project, canEdit }) {
+  const [editing, setEditing] = useState(false)
+  const [draft, setDraft] = useState([])
+  const [error, setError] = useState('')
+  const team = project.team ?? []
+  const users = getActiveUsers()
+  const start = () => { setDraft(team.map(t => ({ ...t }))); setError(''); setEditing(true) }
+  const save = () => {
+    if (!assertFtthPerm('editProject', 'edit the project team')) return
+    try { setProjectTeam(project.id, draft); setEditing(false) } catch (e) { setError(e.message) }
+  }
+  const pick = (i, userId) => {
+    const u = users.find(x => x.id === userId)
+    setDraft(d => d.map((t, k) => (k === i ? { ...t, userId, name: u?.name ?? '' } : t)))
+  }
+  return (
+    <div>
+      <div className="flex items-center justify-between mb-2">
+        <h3 className="text-xs font-semibold text-gray-500 uppercase tracking-wide inline-flex items-center gap-1.5"><Users size={12} /> Project team</h3>
+        {canEdit && !editing && <button type="button" onClick={start} className="text-xs text-brand-blue hover:underline">Edit team</button>}
+      </div>
+      <div className="rounded-lg border border-surface-border divide-y divide-surface-border">
+        {!editing && team.length === 0 && <p className="px-5 py-3 text-sm text-gray-400">No one is assigned. Only users who can view all projects see this project.</p>}
+        {!editing && team.map((t, i) => (
+          <div key={i} className="px-5 py-2.5 flex justify-between text-sm"><span className="text-gray-800">{t.name}</span><span className="text-xs text-gray-500">{t.role}</span></div>
+        ))}
+        {editing && draft.map((t, i) => (
+          <div key={i} className="px-3 py-2 flex gap-2 items-center">
+            <div className="flex-1"><Select value={t.userId ?? ''} onChange={e => pick(i, e.target.value)}><option value="">Select user…</option>{users.map(u => <option key={u.id} value={u.id}>{u.name}</option>)}</Select></div>
+            <div className="w-44"><Select value={t.role} onChange={e => setDraft(d => d.map((x, k) => (k === i ? { ...x, role: e.target.value } : x)))}>{TEAM_ROLES.map(r => <option key={r}>{r}</option>)}</Select></div>
+            <button type="button" aria-label="Remove member" className="text-gray-400 hover:text-red-600" onClick={() => setDraft(d => d.filter((_, k) => k !== i))}><Trash2 size={14} /></button>
+          </div>
+        ))}
+        {editing && (
+          <div className="px-3 py-2.5 flex items-center gap-2">
+            <Button size="xs" variant="secondary" icon={<Plus size={12} />} onClick={() => setDraft(d => [...d, { userId: '', name: '', role: 'Planner' }])}>Add member</Button>
+            {error && <span className="text-xs text-red-600">{error}</span>}
+            <span className="ml-auto flex gap-2"><Button size="xs" variant="secondary" onClick={() => setEditing(false)}>Cancel</Button><Button size="xs" onClick={save}>Save team</Button></span>
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
 
 function InfoRow({ label, children }) {
   return (
@@ -135,6 +198,10 @@ export default function FtthProjectDetail() {
   const canReports = useMicroPermission('FTTH', 'reports')
   const canReportsSales = useMicroPermission('FTTH', 'reportsSales')
   const canDesign = useMicroPermission('FTTH', 'design')
+  const canNet = useMicroPermission('FTTH', 'viewNetworkDetail')
+  const canStores = useMicroPermission('FTTH', 'stores')
+  const canInstall = useMicroPermission('FTTH', 'install')
+  const canSetRfs = useMicroPermission('FTTH', 'setRfs')
 
   const [, forceRerender] = useState(0)
   useEffect(() => subscribeFtth(() => forceRerender(n => n + 1)), [])
@@ -145,15 +212,17 @@ export default function FtthProjectDetail() {
 
   const project = getFtthProject(id)
   const activeSlug = TABS.some(t => t.slug === tab) ? tab : 'overview'
+  // Tab access: network-detail tabs need viewNetworkDetail; BoM is also open to stores.
+  const tabAllowed = slug => (slug === 'bom' ? canNet || canStores : slug === 'fats-ports' ? canNet || canInstall : NET_TABS.includes(slug) ? canNet : true)
 
   if (!canView) {
     return <div className="p-6"><p className="text-sm text-gray-500">You don't have permission to view FTTH projects.</p></div>
   }
-  if (!project) {
+  if (!project || !projectVisible(project)) {
     return (
       <div className="p-6">
         <Link to="/ftth/projects" className="text-sm text-brand-blue hover:underline">← FTTH Projects</Link>
-        <p className="text-sm text-gray-500 mt-3">Project not found.</p>
+        <p className="text-sm text-gray-500 mt-3">{project ? "You're not on this project's team, so you can't open it." : 'Project not found.'}</p>
       </div>
     )
   }
@@ -166,6 +235,8 @@ export default function FtthProjectDetail() {
   const hSite = project.hierarchySiteId ? hierarchyStore.getSites().find(s => s.id === project.hierarchySiteId) : null
 
   function confirmStageMove() {
+    if (!assertFtthPerm('editProject', 'change the lifecycle stage')) return
+    if (nextStage === 'RFS' && !assertFtthPerm('setRfs', 'set RFS')) return
     try {
       setLifecycleStage(project.id, nextStage, { by: getCurrentUser()?.name ?? 'System', note: stageNote })
     } catch (e) { setStageError(e.message); return }
@@ -221,7 +292,7 @@ export default function FtthProjectDetail() {
               {canEdit && (
                 <Button variant="secondary" size="sm" icon={<Pencil size={13} />} onClick={() => navigate(`/ftth/projects/${project.id}/edit`)}>Edit</Button>
               )}
-              {canEdit && nextStage && (
+              {canEdit && nextStage && (nextStage !== 'RFS' || canSetRfs) && (
                 <Button size="sm" iconRight={<ChevronRight size={14} />} onClick={() => { setStageNote(''); setStageModalOpen(true) }}>
                   Move to next stage
                 </Button>
@@ -235,7 +306,7 @@ export default function FtthProjectDetail() {
       {/* Tabs */}
       <div className="bg-white rounded-xl border border-surface-border shadow-card overflow-hidden">
         <div className="flex overflow-x-auto border-b border-surface-border">
-          {TABS.map(t => (
+          {TABS.filter(t => tabAllowed(t.slug)).map(t => (
             <button
               key={t.slug}
               onClick={() => navigate(`/ftth/projects/${project.id}/${t.slug}`)}
@@ -283,6 +354,7 @@ export default function FtthProjectDetail() {
                 <MiniGrid model={gridModel} />
                 <Link to={`/ftth/projects/${project.id}/tower-grid`} className="inline-block mt-2 text-xs text-brand-blue hover:underline">Open Tower Grid →</Link>
               </div>
+              {canNet && <>
               <div>
                 <h3 className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">Network drawings</h3>
                 <DrawingThumbnails project={project} />
@@ -291,19 +363,23 @@ export default function FtthProjectDetail() {
                 <h3 className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">Map</h3>
                 <ProjectMapCard project={project} />
               </div>
+              </>}
               <div>
                 <h3 className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">FAT usage</h3>
                 <div className="rounded-lg border border-surface-border divide-y divide-surface-border">
                   <InfoRow label="FATs">{fatSum.fats}</InfoRow>
                   <InfoRow label="Ports used / total">{fatSum.used} / {fatSum.totalPorts} ({fatSum.utilPct}%)</InfoRow>
-                  <InfoRow label="Free · Faulty">{fatSum.free} · {fatSum.faulty}</InfoRow>
+                  <InfoRow label={canNet ? 'Free · Faulty' : 'Free ports'}>{canNet ? `${fatSum.free} · ${fatSum.faulty}` : fatSum.free}</InfoRow>
+                  {canNet && <>
                   <InfoRow label="FATs at warning">{fatSum.fatsWarn}</InfoRow>
                   <InfoRow label="Drops over limit">{fatSum.dropsOver}</InfoRow>
                   <div className="px-5 py-2.5">
                     <Link to={`/ftth/projects/${project.id}/fats-ports`} className="text-xs text-brand-blue hover:underline">Open FATs &amp; Ports →</Link>
                   </div>
+                  </>}
                 </div>
               </div>
+              {canNet && <>
               <div>
                 <h3 className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">PON utilisation</h3>
                 <div className="rounded-lg border border-surface-border divide-y divide-surface-border">
@@ -355,6 +431,7 @@ export default function FtthProjectDetail() {
                   </div>
                 </div>
               </div>
+              </>}
               <div>
                 <h3 className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">Links</h3>
                 <div className="flex flex-wrap gap-2">
@@ -364,6 +441,7 @@ export default function FtthProjectDetail() {
                   {!siteProject && !pop && !hSite && <p className="text-sm text-gray-400">No linked Site Project, POP or hierarchy site.</p>}
                 </div>
               </div>
+              <ProjectTeamCard project={project} canEdit={canEdit} />
               <div>
                 <h3 className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">Stage history</h3>
                 <ol className="space-y-3">
@@ -382,14 +460,15 @@ export default function FtthProjectDetail() {
             </div>
           </div>
         )}
+        {activeSlug !== 'overview' && !tabAllowed(activeSlug) && <NoAccess what="network detail" />}
         {activeSlug === 'tower-grid' && <FtthTowerGridTab project={project} />}
-        {activeSlug === 'towers-units' && <FtthTowersTab project={project} />}
-        {activeSlug === 'fats-ports' && <DesignGate project={project}><FtthFatsTab project={project} /></DesignGate>}
-        {activeSlug === 'network' && <DesignGate project={project}><FtthNetworkTab project={project} /></DesignGate>}
-        {activeSlug === 'validation' && <FtthValidationTab project={project} />}
-        {activeSlug === 'bom' && <FtthBomTab project={project} />}
+        {activeSlug === 'towers-units' && canNet && <FtthTowersTab project={project} />}
+        {activeSlug === 'fats-ports' && tabAllowed('fats-ports') && <DesignGate project={project}><FtthFatsTab project={project} /></DesignGate>}
+        {activeSlug === 'network' && canNet && <DesignGate project={project}><FtthNetworkTab project={project} /></DesignGate>}
+        {activeSlug === 'validation' && canNet && <FtthValidationTab project={project} />}
+        {activeSlug === 'bom' && tabAllowed('bom') && <FtthBomTab project={project} />}
         {activeSlug === 'documents' && <ComingNext title="Project documents" />}
-        {activeSlug === 'history' && <FtthHistoryTab project={project} />}
+        {activeSlug === 'history' && canNet && <FtthHistoryTab project={project} />}
         <DesignToast projectId={project.id} />
       </div>
 

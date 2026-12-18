@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react'
+import { assertFtthPerm } from '../../utils/ftthAccess'
 import { Download } from 'lucide-react'
 import Button from '../../components/ui/Button'
 import Badge from '../../components/ui/Badge'
@@ -47,6 +48,7 @@ export default function FtthBomTab({ project }) {
     ])
   }
   function submitMove() {
+    if (!assertFtthPerm('stores', 'record stock movements')) return
     try {
       const fn = mv.kind === 'issue' ? recordMaterialIssue : recordMaterialReturn
       fn(project.id, bom.id, { lineKey: mv.lineKey, qty: mv.qty, date: mv.date, drumNo: mv.drumNo, storeId: mv.storeId }, by())

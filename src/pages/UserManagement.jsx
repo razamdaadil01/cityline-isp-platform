@@ -44,6 +44,11 @@ export const ROLE_META = {
   support:     { label: 'Support Agent',  cls: 'bg-amber-100 text-amber-700 border border-amber-200'    },
   engineer:    { label: 'Field Engineer', cls: 'bg-orange-100 text-orange-700 border border-orange-200' },
   readonly:    { label: 'Read Only',      cls: 'bg-gray-100 text-gray-600 border border-gray-200'       },
+  ftth_sales:   { label: 'Sales Executive', cls: 'bg-emerald-100 text-emerald-700 border border-emerald-200' },
+  ftth_planner: { label: 'Planner',         cls: 'bg-purple-100 text-purple-700 border border-purple-200'    },
+  ftth_head:    { label: 'Project Head',    cls: 'bg-indigo-100 text-indigo-700 border border-indigo-200'    },
+  ftth_noc:     { label: 'NOC Engineer',    cls: 'bg-sky-100 text-sky-700 border border-sky-200'             },
+  ftth_stores:  { label: 'Stores',          cls: 'bg-amber-100 text-amber-700 border border-amber-200'       },
 }
 
 export const ROLES_OPTIONS = Object.entries(ROLE_META).map(([value, { label }]) => ({ value, label }))
