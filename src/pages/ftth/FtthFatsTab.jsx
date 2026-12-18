@@ -68,7 +68,7 @@ const blankFat = () => ({
   linkedPonPortId: '', linkedS1Label: '', geo: { lat: '', lng: '' }, photoName: '', legacyName: '', status: 'Planned',
 })
 
-function FatModal({ project, fat, isOpen, onClose, onSaved }) {
+export function FatModal({ project, fat, isOpen, onClose, onSaved }) {
   const [form, setForm] = useState(blankFat())
   const [errors, setErrors] = useState({})
   const towers = getTowers(project.id)
@@ -383,7 +383,7 @@ function Section({ title, right, children }) {
   )
 }
 
-function FatDrawer({ fatId, canManage, onClose, onEdit, onDeleted }) {
+export function FatDrawer({ fatId, canManage, onClose, onEdit, onDeleted }) {
   const fat = getFat(fatId)
   const [portId, setPortId] = useState(null)
   const [action, setAction] = useState(null)

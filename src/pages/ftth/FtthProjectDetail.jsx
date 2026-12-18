@@ -1,13 +1,13 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, Fragment } from 'react'
 import { useParams, useNavigate, Link } from 'react-router-dom'
-import { ArrowLeft, Pencil, Building, ChevronRight, Check, FolderKanban, MapPin, Layers, Construction } from 'lucide-react'
+import { ArrowLeft, Pencil, ChevronRight, Check, FolderKanban, MapPin, Layers, Construction } from 'lucide-react'
 import Button from '../../components/ui/Button'
 import Badge from '../../components/ui/Badge'
 import Modal from '../../components/ui/Modal'
 import { FormField, Textarea } from '../../components/ui/FormInputs'
 import {
   getFtthProject, subscribeFtth, setLifecycleStage, getCityName, LIFECYCLE_STAGES,
-  getTowers, getTowerSummary, getProjectCapacity, getProjectFatSummary,
+  getProjectCapacity, getProjectFatSummary,
 } from '../../data/ftthStore'
 import { getSiteProject } from '../../data/projectStore'
 import { getPOP } from '../../data/popStore'
@@ -16,10 +16,13 @@ import { getCurrentUser } from '../../data/sessionStore'
 import { useMicroPermission } from '../../data/rolesStore'
 import FtthTowersTab from './FtthTowersTab'
 import FtthFatsTab from './FtthFatsTab'
+import FtthTowerGridTab from './FtthTowerGridTab'
+import { buildGridModel } from './towerGridModel'
 import { STAGE_BADGE, SERVICES_BADGE, formatDate, formatDateTime } from './ftthShared'
 
 const TABS = [
   { label: 'Overview',        slug: 'overview' },
+  { label: 'Tower Grid',      slug: 'tower-grid' },
   { label: 'Towers & Units',  slug: 'towers-units' },
   { label: 'FATs & Ports',    slug: 'fats-ports' },
   { label: 'Network',         slug: 'network' },
@@ -67,6 +70,38 @@ function StageStepper({ current }) {
           )
         })}
       </ol>
+    </div>
+  )
+}
+
+// Overview preview of the Tower Grid: one column per tower, one dot per floor.
+function MiniGrid({ model }) {
+  if (model.towers.length === 0) return <p className="text-sm text-gray-400">No towers defined yet.</p>
+  const dot = cell => {
+    if (!cell) return null
+    if (cell.mounted.length) return <span className="inline-block w-3 h-3 rounded-sm bg-brand-blue" title="FAT mounted" />
+    if (cell.uncovered) return <span className="inline-block w-3 h-3 rounded-full bg-red-500" title="Units, not covered by any FAT" />
+    if (cell.servedBy.length) return <span className="inline-block w-3 h-3 rounded-full bg-emerald-500" title="Covered by a FAT" />
+    return <span className="inline-block w-2 h-2 rounded-full border border-gray-300" title="No units" />
+  }
+  return (
+    <div className="rounded-lg border border-surface-border p-3 overflow-auto max-h-72">
+      <div className="inline-grid gap-x-4 gap-y-1 items-center" style={{ gridTemplateColumns: `2rem repeat(${model.towers.length}, minmax(2.5rem, auto))` }}>
+        <span />
+        {model.towers.map(t => <span key={t.tower.id} className="font-mono text-xs font-bold text-gray-700 text-center">{t.tower.code}</span>)}
+        {model.floorCodes.map(code => (
+          <Fragment key={code}>
+            <span className="font-mono text-[10px] text-gray-400">{code}</span>
+            {model.towers.map(t => <span key={t.tower.id} className="flex justify-center">{dot(t.cells.get(code))}</span>)}
+          </Fragment>
+        ))}
+      </div>
+      <div className="flex flex-wrap gap-3 mt-3 text-[10px] text-gray-500">
+        <span className="inline-flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-sm bg-brand-blue" />FAT</span>
+        <span className="inline-flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-full bg-emerald-500" />Covered</span>
+        <span className="inline-flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-full bg-red-500" />Uncovered</span>
+        <span className="inline-flex items-center gap-1"><span className="w-2 h-2 rounded-full border border-gray-300" />Empty</span>
+      </div>
     </div>
   )
 }
@@ -121,9 +156,9 @@ export default function FtthProjectDetail() {
     setStageNote('')
   }
 
-  const towers = getTowers(project.id)
   const capacity = getProjectCapacity(project.id)
   const fatSum = getProjectFatSummary(project.id)
+  const gridModel = buildGridModel(project.id)
   const area = project.areaRef ?? {}
   const areaText = [area.locality, area.area, area.district, area.state].filter(Boolean).join(', ')
 
@@ -216,31 +251,9 @@ export default function FtthProjectDetail() {
 
             <div className="space-y-6">
               <div>
-                <h3 className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">Location tree</h3>
-                <div className="rounded-lg border border-surface-border divide-y divide-surface-border">
-                  {towers.length === 0 ? (
-                    <p className="px-5 py-3 text-sm text-gray-400">No towers defined yet.</p>
-                  ) : towers.map(t => {
-                    const sm = getTowerSummary(t.id)
-                    return (
-                      <div key={t.id} className="px-5 py-2.5 flex items-center justify-between gap-3 text-sm">
-                        <span className="flex items-center gap-2 min-w-0">
-                          <Building size={14} className="text-gray-400 shrink-0" />
-                          <span className="font-mono text-xs font-semibold text-gray-700">{t.code}</span>
-                          <span className="text-gray-700 truncate">{t.name}</span>
-                        </span>
-                        <span className="text-xs text-gray-500 whitespace-nowrap">
-                          {sm.floorCount} floors · {sm.unitCount} units · {sm.shaftCount} shafts
-                        </span>
-                      </div>
-                    )
-                  })}
-                  <div className="px-5 py-2.5">
-                    <Link to={`/ftth/projects/${project.id}/towers-units`} className="text-xs text-brand-blue hover:underline">
-                      Open Towers &amp; Units →
-                    </Link>
-                  </div>
-                </div>
+                <h3 className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">Tower grid</h3>
+                <MiniGrid model={gridModel} />
+                <Link to={`/ftth/projects/${project.id}/tower-grid`} className="inline-block mt-2 text-xs text-brand-blue hover:underline">Open Tower Grid →</Link>
               </div>
               <div>
                 <h3 className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">FAT usage</h3>
@@ -282,6 +295,7 @@ export default function FtthProjectDetail() {
             </div>
           </div>
         )}
+        {activeSlug === 'tower-grid' && <FtthTowerGridTab project={project} />}
         {activeSlug === 'towers-units' && <FtthTowersTab project={project} />}
         {activeSlug === 'fats-ports' && <FtthFatsTab project={project} />}
         {activeSlug === 'network' && <ComingNext title="OLT, PON and splitter network" />}
