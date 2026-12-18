@@ -89,6 +89,8 @@ import FtthProjects from './pages/ftth/FtthProjects'
 import FtthProjectForm from './pages/ftth/FtthProjectForm'
 import FtthProjectDetail from './pages/ftth/FtthProjectDetail'
 import FtthImport from './pages/ftth/FtthImport'
+import FtthMap from './pages/ftth/FtthMap'
+import FtthField from './pages/ftth/FtthField'
 import FtthReportsHome from './pages/ftth/reports/FtthReportsHome'
 import FtthReport from './pages/ftth/reports/FtthReport'
 import NetworkHierarchy from './pages/NetworkHierarchy'
@@ -265,6 +267,8 @@ export default function App() {
           <Route path="/network/tr069/:id/:tab" element={<TR069Detail />} />
           <Route path="/network/fibre" element={<FibreNetwork />} />
           <Route path="/ftth/projects" element={<FtthProjects />} />
+          <Route path="/ftth/map" element={<FtthMap />} />
+          <Route path="/ftth/field" element={<FtthField />} />
           <Route path="/ftth/reports" element={<FtthReportsHome />} />
           <Route path="/ftth/reports/:slug" element={<FtthReport />} />
           <Route path="/ftth/projects/new" element={<FtthProjectForm />} />

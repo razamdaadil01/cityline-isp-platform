@@ -24,6 +24,7 @@ import { CUSTOMERS, getAllCustomers, updateCustomer } from './customersData'
 import { getLeads, saveLead } from './leadsStore'
 import { getProducts } from './productStore'
 import { getStores } from './storeStore'
+import { getInstallations, saveInstallation } from './installationsStore'
 
 // ── Master data ──────────────────────────────────────────────────────────
 
@@ -724,7 +725,7 @@ function seedLocationTree() {
   }
 
   if (mum2) {
-    const t1 = seedTower(mum2.id, { code: 'T1', name: 'Main Block', status: 'Planned' },
+    const t1 = seedTower(mum2.id, { code: 'T1', name: 'Main Block', status: 'Planned', entryGeo: { lat: 19.1366, lng: 72.8282 } },
       { floorsBelow: 0, floorsAbove: 8, hasTerrace: false })
     seedUnitsOnFloors(t1, ['GF', ...upper.slice(0, 8)], 8, '{FLOOR}{NN}', 'Office', null)
     seedShaft(t1, 'S1', 'LV vertical', 'GF', '08', [{ sizeMm: 40, use: 'BB' }, { sizeMm: 32, use: 'ILL' }])
@@ -944,7 +945,7 @@ function _saveFat(fat, by = 'System') {
     physicalPorts, portCapacity,
     // PON link + S1 label are derived from the splitter tree; never typed in.
     linkedPonPortId: existing?.linkedPonPortId ?? null, linkedS1Label: existing?.linkedS1Label ?? '',
-    geo: { lat: src.geo?.lat === '' ? null : src.geo?.lat ?? null, lng: src.geo?.lng === '' ? null : src.geo?.lng ?? null },
+    geo: { lat: src.geo?.lat === '' ? null : src.geo?.lat ?? null, lng: src.geo?.lng === '' ? null : src.geo?.lng ?? null, capturedAt: src.geo?.capturedAt ?? null, by: src.geo?.by ?? null },
     photoName: src.photoName || null, status, legacyName: (src.legacyName ?? '').trim(),
   }
   const saved = existing
@@ -1237,7 +1238,7 @@ function seedFat(project, tower, shaftCode, floorCode, o) {
     id: newId(), projectId: project.id, towerId: tower.id, shaftId: shaft.id, mountFloorId: floor.id, seq, ...labels,
     servedFloorIds: [floor.id], splitterRatio: '1:16', splitterStage: 'S2', physicalPorts: 16, portCapacity: 16,
     linkedPonPortId: o.ponPortId, linkedS1Label: o.s1Label,
-    geo: { lat: (tower.entryGeo?.lat ?? 19.1136) + Number(floorCode) * 0.000012, lng: (tower.entryGeo?.lng ?? 72.8697) + 0.00004 },
+    geo: { lat: (tower.entryGeo?.lat ?? 19.1136) + Number(floorCode) * 0.000012, lng: (tower.entryGeo?.lng ?? 72.8697) + 0.00004, capturedAt: at, by: 'Field Team' },
     photoName: o.photo ? `fat-${labels.shortLabel}.jpg` : null,
     labelVerified: !!o.verified, labelVerifiedAt: o.verified ? at : null,
     powerReadings: o.dbm == null ? [] : [{ dbm: o.dbm, wavelengthNm: 1490, meter: 'EXFO PPM-352C', engineer: 'Field Team', at }],
@@ -1273,6 +1274,9 @@ function seedFats() {
       status: 'Installed', photo: true, verified: false, dbm: null,
     })
   })
+
+  // Two H1 FATs have no GIS point yet (V12, Data quality and the map's "No GIS point" list).
+  _fats = _fats.map(f => (f.towerId === H1.id && /^H1-F(09|10)-/.test(f.shortLabel) ? { ...f, geo: { lat: null, lng: null, capturedAt: null, by: null } } : f))
 
   // Push Tower A floor 05 to ~85% used: extra Connected flats on that floor.
   const aFloor05 = getFloors(A.id).find(f => f.code === '09')
@@ -1641,7 +1645,7 @@ function seedHierarchyForAndheriHeights() {
   const site = hierarchyStore.saveSite({
     name: SITE_NAME, siteGroupId: group.id,
     address: 'Andheri Heights, Andheri East, Mumbai',
-    geo: { lat: 19.1136, lng: 72.8697 }, status: 'Under Construction',
+    geo: { lat: 19.1129, lng: 72.8689 }, status: 'Under Construction',
   })
   const location = hierarchyStore.saveLocation({ name: 'Tower A Server Room', siteId: site.id, description: 'OLT room for Andheri Heights' })
   hierarchyStore.saveOLT({
@@ -3381,6 +3385,64 @@ export function getIllCircuits(projectId) { return _circuits.filter(c => c.proje
 export function getIllCircuit(id) { return _circuits.find(c => c.id === id) ?? null }
 export function getUplinks(projectId) { return _uplinks.filter(u => u.projectId === projectId) }
 
+
+// ── GIS (P3-3) ───────────────────────────────────────────────────────────
+// FAT.geo = { lat, lng, capturedAt, by } is the FAT's GIS point (V12 reads it).
+export function getFatGis(fat) {
+  const g = fat?.geo
+  if (g?.lat == null || g?.lng == null || g.lat === '' || g.lng === '' || Number.isNaN(Number(g.lat)) || Number.isNaN(Number(g.lng))) return null
+  return { lat: Number(g.lat), lng: Number(g.lng), capturedAt: g.capturedAt ?? null, by: g.by ?? null }
+}
+
+export function setFatGis(fatId, { lat, lng }, by = 'System') {
+  const fat = getFat(fatId)
+  if (!fat) throw new Error('FAT not found.')
+  const la = Number(lat), lo = Number(lng)
+  if (lat === '' || lng === '' || lat == null || lng == null || Number.isNaN(la) || Number.isNaN(lo)) throw new Error('Enter a latitude and a longitude.')
+  if (la < -90 || la > 90 || lo < -180 || lo > 180) throw new Error('Latitude must be −90…90 and longitude −180…180.')
+  const at = nowIso()
+  const geo = { lat: Math.round(la * 1e6) / 1e6, lng: Math.round(lo * 1e6) / 1e6, capturedAt: at, by }
+  _fats = _fats.map(f => (f.id === fat.id ? { ...f, geo, updatedAt: at } : f))
+  notify()
+  audit({ action: 'Edit', module: 'FTTH', details: `Set GIS point of FAT ${fat.code} to ${geo.lat}, ${geo.lng} by ${by}` })
+  return geo
+}
+
+// POP / site point: hierarchy site first, then the project's own POP point, then the project geo.
+export function getPopGeo(projectId) {
+  const project = getFtthProject(projectId)
+  const site = project?.hierarchySiteId ? hierarchyStore.getSites().find(s => s.id === project.hierarchySiteId) : null
+  const ok = g => g && g.lat != null && g.lng != null && g.lat !== '' && g.lng !== ''
+  if (ok(site?.geo)) return { lat: Number(site.geo.lat), lng: Number(site.geo.lng), name: site.name, source: 'site' }
+  if (ok(project?.popGeo)) return { lat: Number(project.popGeo.lat), lng: Number(project.popGeo.lng), name: getSwitches(projectId)[0]?.location || `${project.code} POP`, source: 'project' }
+  if (ok(project?.geo)) return { lat: Number(project.geo.lat), lng: Number(project.geo.lng), name: `${project.code} POP`, source: 'fallback' }
+  return null
+}
+
+// Street chambers (ILL uplink paths): code → point.
+let _chambers = {}
+export function getChambers(projectId) {
+  return Object.entries(_chambers).filter(([, c]) => c.projectId === projectId).map(([code, c]) => ({ code, lat: c.lat, lng: c.lng, name: c.name }))
+}
+export function setChamberGeo(projectId, code, { lat, lng, name = '' }) {
+  _chambers = { ..._chambers, [code]: { projectId, lat: Number(lat), lng: Number(lng), name } }
+  notify()
+}
+// Path A / B polylines: POP → chamber → building entry. shared = both paths use the same chamber.
+export function getUplinkRoutes(projectId) {
+  const pop = getPopGeo(projectId)
+  const ch = getChambers(projectId)
+  const project = getFtthProject(projectId)
+  const t1 = _towers.find(t => t.projectId === projectId)
+  const entry = t1?.entryGeo?.lat != null ? { lat: Number(t1.entryGeo.lat), lng: Number(t1.entryGeo.lng) } : project?.geo?.lat != null ? { lat: Number(project.geo.lat), lng: Number(project.geo.lng) } : null
+  return getUplinkDiversity(projectId).flatMap(d => ['a', 'b'].map(k => {
+    const code = d[k].chamber
+    const c = ch.find(x => x.code === code) ?? null
+    const points = [pop, c, entry].filter(Boolean).map(p => [p.lat, p.lng])
+    return { switchCode: d.switchCode, path: k.toUpperCase(), chamber: code === '—' ? null : code, points, shared: d.shared.some(x => x.element === 'Chamber'), sharedElements: d.shared.map(x => x.element) }
+  })).filter(r => r.points.length >= 2)
+}
+
 // ── POP rack placement (P3-2) ────────────────────────────────────────────
 // Keys: 'frame:<id>' | 'switch:<id>' | 'olt:<id>' | 'shelf:<projectId>'. rackU is the
 // bottom U of the device, rackHeightU how many U it fills. Missing keys are auto-placed
@@ -3394,6 +3456,42 @@ export function setRackPlacement(key, { rackU, rackHeightU }, by = 'System') {
   _rack = { ..._rack, [key]: { rackU: u, rackHeightU: h } }
   notify()
   audit({ action: 'Edit', module: 'FTTH', details: `Rack position ${key} set to U${u} (${h}U) by ${by}` })
+}
+
+
+// Chamber points for MUM0002 and today's field jobs for one engineer (relative dates).
+function seedMapAndFieldJobs() {
+  const mum2 = _projects.find(p => p.code === 'MUM0002')
+  if (mum2) {
+    _chambers = {
+      'CH-12': { projectId: mum2.id, lat: 19.1344, lng: 72.8258, name: 'Street chamber CH-12 (shared by path A and B)' },
+      'CH-09': { projectId: mum2.id, lat: 19.1331, lng: 72.8241, name: 'Street chamber CH-09' },
+      'CH-15': { projectId: mum2.id, lat: 19.1356, lng: 72.8271, name: 'Street chamber CH-15' },
+    }
+  }
+  const mum1 = _projects.find(p => p.code === 'MUM0001')
+  if (!mum1 || getInstallations().some(i => i.id.startsWith('INS-FTTH-'))) return
+  const today = new Date().toISOString().slice(0, 10)
+  const A = _towers.find(t => t.projectId === mum1.id && t.code === 'A')
+  const picks = ['02', '05'].map(fc => {
+    const fat = _fats.find(f => f.towerId === A.id && f.shortLabel.startsWith(`A-F${fc}-`))
+    const unit = fat && _units.find(u => u.coveringFatId === fat.id && u.status === 'Passed' && !_fatPorts.some(p => p.unitId === u.id && isUsed(p)))
+    const port = fat && _fatPorts.find(p => p.fatId === fat.id && p.state === 'Free')
+    return { fat, unit, port }
+  }).filter(x => x.fat && x.unit && x.port)
+  const people = [['Neha Kulkarni', '9820011101', '10:00', 'Morning'], ['Imran Qureshi', '9820011102', '13:30', 'Afternoon']]
+  picks.forEach((x, i) => {
+    const [name, phone, slotTime, slot] = people[i]
+    saveInstallation({
+      id: `INS-FTTH-00${i + 1}`, leadId: null, customerName: name, customerPhone: phone, mobile: phone,
+      address: `Unit ${x.unit.code}, Tower A, Andheri Heights`, area: 'Andheri East', locality: 'Andheri Heights', city: 'Mumbai', pincode: '400069',
+      plan: 'FTTH 100Mbps', slotDate: today, slotTime, slot, assignedTeam: 'Team Alpha', engineerId: 'eng-001', engineerName: 'Arjun Kumar',
+      branch: 'CNPL-001', createdBy: 'System', priority: i === 0 ? 'High' : 'Medium', status: 'Assigned', hardwareRequired: true,
+      hardware: [{ name: 'ONT Device', qty: 1 }, { name: 'Drop Wire (m)', qty: 30 }], wireRequired: false, wires: [], notes: 'FTTH new connection.',
+      createdAt: today, timeline: [{ status: 'Assigned', date: today, by: 'System', note: 'FTTH installation assigned' }],
+      ftth: { projectId: mum1.id, unitId: x.unit.id, fatId: x.fat.id, portId: x.port.id },
+    })
+  })
 }
 
 function seedRack() {
@@ -4564,7 +4662,7 @@ function initSeed() {
       id: newId(), code: 'MUM0002', name: 'Lokhandwala Tech Park', cityCode: 'MUM', category: 'IT/ITES',
       developer: 'Lokhandwala Infrastructure', address: 'Lokhandwala Complex, Andheri West, Mumbai',
       areaRef: { state: 'Maharashtra', district: 'Mumbai Suburban', area: 'Mumbai', locality: 'Andheri West' },
-      geo: { lat: 19.1368, lng: 72.8280 }, totalHP: 180, services: 'Both',
+      geo: { lat: 19.1368, lng: 72.8280 }, popGeo: { lat: 19.1322, lng: 72.8236 }, totalHP: 180, services: 'Both',
       lifecycleStage: 'Design', rfsDate: daysFromNow(150), homePopId: 'POP-002',
       notes: 'Enterprise floors; ILL demand expected on towers 1-2.',
       stageHistory: [
@@ -4588,6 +4686,7 @@ function initSeed() {
   seedImportData()
   seedIll()
   seedRack()
+  seedMapAndFieldJobs()
   seedDesignVersions()
   seedBom()
 }

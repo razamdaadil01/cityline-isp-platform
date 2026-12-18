@@ -16,6 +16,7 @@ import { CUSTOMERS, getCustomer } from '../../data/customersData'
 import { getCurrentUser } from '../../data/sessionStore'
 import { useMicroPermission } from '../../data/rolesStore'
 import { formatDateTime, fmtDbm } from './ftthShared'
+import GisPointModal from '../../components/ftth/map/GisPointModal'
 
 const FAT_BADGE = { Planned: 'gray', Installed: 'blue', Active: 'green', Faulty: 'red', Retired: 'slate' }
 const PORT_TILE = {
@@ -407,8 +408,9 @@ export function FatDrawer({ fatId, canManage, onClose, onEdit, onDeleted }) {
   const [modal, setModal] = useState('') // relink | reading | label
   const [error, setError] = useState('')
   const [status, setStatus] = useState('')
+  const [gisParams] = useSearchParams()
 
-  useEffect(() => { setPortId(null); setError(''); setStatus(fat?.status ?? '') }, [fatId]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { setPortId(null); setError(''); setStatus(fat?.status ?? ''); if (gisParams.get('gis') === '1' && canVerify) setModal('gis') }, [fatId]) // eslint-disable-line react-hooks/exhaustive-deps
   if (!fat) return null
 
   const ports = getFatPorts(fat.id)
@@ -583,7 +585,9 @@ export function FatDrawer({ fatId, canManage, onClose, onEdit, onDeleted }) {
           <div className="text-sm text-gray-700 space-y-1.5">
             <p>Geo: {fat.geo?.lat != null && fat.geo?.lng != null
               ? <>{Number(fat.geo.lat).toFixed(5)}, {Number(fat.geo.lng).toFixed(5)} <a className="text-brand-blue hover:underline ml-2 inline-flex items-center gap-1" target="_blank" rel="noreferrer" href={`https://www.google.com/maps?q=${fat.geo.lat},${fat.geo.lng}`}><MapPin size={12} />Open in Maps</a></>
-              : <span className="text-gray-400">not set</span>}</p>
+              : <span className="text-gray-400">not set</span>}
+              {canVerify && <button type="button" onClick={() => setModal('gis')} className="ml-3 text-brand-blue hover:underline inline-flex items-center gap-1"><MapPin size={12} />Set GIS point</button>}
+              {fat.geo?.capturedAt && <span className="block text-xs text-gray-400">Captured {formatDateTime(fat.geo.capturedAt)}{fat.geo.by ? ` by ${fat.geo.by}` : ''}</span>}</p>
             <p>Photo: {fat.photoName || <span className="text-gray-400">none</span>}</p>
             <p>Splitter: {fat.splitterRatio} ({fat.splitterStage}) · {fat.physicalPorts} physical ports · capacity {fat.portCapacity}</p>
             <label className="flex items-center gap-2 text-sm">
@@ -633,6 +637,7 @@ export function FatDrawer({ fatId, canManage, onClose, onEdit, onDeleted }) {
       <RelinkModal fat={fat} isOpen={modal === 'relink'} onClose={() => setModal('')} />
       <ReadingModal fat={fat} isOpen={modal === 'reading'} onClose={() => setModal('')} />
       <LabelModal fat={fat} isOpen={modal === 'label'} onClose={() => setModal('')} />
+      <GisPointModal fat={fat} isOpen={modal === 'gis'} onClose={() => setModal('')} />
     </aside>
   )
 }

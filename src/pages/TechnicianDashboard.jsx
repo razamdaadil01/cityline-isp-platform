@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, Link } from 'react-router-dom'
 import { MapContainer, TileLayer, Marker, Popup, Polyline, CircleMarker } from 'react-leaflet'
 import MarkerClusterGroup from 'react-leaflet-cluster'
 import L from 'leaflet'
@@ -459,11 +459,14 @@ export default function TechnicianDashboard() {
   return (
     <div className="p-6 space-y-5">
       {/* Header */}
-      <div>
-        <h1 className="text-2xl font-bold text-gray-900">Technician Monitoring</h1>
-        <p className="text-sm text-gray-500 mt-0.5">
-          Live workload across every technician — built entirely from real installation, ticket, hardware, and repair data
-        </p>
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold text-gray-900">Technician Monitoring</h1>
+          <p className="text-sm text-gray-500 mt-0.5">
+            Live workload across every technician — built entirely from real installation, ticket, hardware, and repair data
+          </p>
+        </div>
+        <Link to="/ftth/field" className="text-sm text-brand-blue hover:underline whitespace-nowrap">FTTH field view →</Link>
       </div>
 
       {/* Stats */}

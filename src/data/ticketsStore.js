@@ -288,6 +288,23 @@ const FTTH_SEED_TICKETS = _ftthSeedSpec.filter(r => _ftthCustomers[r[0]]).map((r
   }
 })
 
+// Today's field jobs for one engineer (relative dates, so the demo always has data): a fault and a power check.
+const _todayIso = new Date(NOW).toISOString().slice(0, 10)
+const FTTH_FIELD_TICKETS = [
+  [913, 2, 'Connectivity', 'No Internet', 'P2', 'No Internet — ONT red LOS light', '11:30', 'Fault visit'],
+  [914, 3, 'Network', 'Intermittent Connection', 'P3', 'Optical power check at FAT', '15:00', 'Power check'],
+].map(([n, ci, category, subcategory, priority, subject, visitTime, note]) => {
+  const c = _ftthCustomers[ci]
+  const createdAt = new Date(NOW - 3 * H).toISOString()
+  return {
+    id: `TKT-2026-000${n}`, subject, customerId: c.id, customerName: c.name, phone: '', accountNumber: c.id, officeTeam: null, branch: '', customerType: 'Residential',
+    category, subcategory, priority, status: 'Assigned', assignedAgent: 'Support Desk', assignedTechnician: 'Arjun Kumar', area: '', createdAt, updatedAt: createdAt,
+    outageLinked: false, reopened: false, description: `${note} requested for the FTTH connection.`, customerAddress: '', plan: 'FTTH 100Mbps',
+    billingStatus: 'Paid up to date', connectionStatus: 'Connected', resolution: null,
+    technicianVisit: { technician: 'Arjun Kumar', technicians: ['Arjun Kumar'], visitDate: _todayIso, visitTime, visitStatus: 'Scheduled', notes: note, diagnosis: '', photos: [], materialsUsed: [] },
+  }
+})
+
 function slaDeadlineFor(createdAt, priority, subcategorySlaHours) {
   const hours = subcategorySlaHours ?? _slaHours[priority]
   return new Date(new Date(createdAt).getTime() + hours * H).toISOString()
@@ -821,7 +838,7 @@ const SEED = [
     plan: 'FTTH 100Mbps', billingStatus: 'Paid up to date', connectionStatus: 'Connected',
     resolution: { rootCause: 'Outdated firmware causing instability.', resolutionDetails: 'Updated router firmware to latest version.', resolutionType: 'Technician Visit', customerUpdate: 'Router firmware updated.', resolvedAt: '2026-12-02T12:00:00.000Z', resolvedBy: 'Vikram Singh' },
   },
-].concat(FTTH_SEED_TICKETS).map(t => ({
+].concat(FTTH_SEED_TICKETS, FTTH_FIELD_TICKETS).map(t => ({
   ...t,
   slaDeadline: slaDeadlineFor(t.createdAt, t.priority, subcategoryHoursFor(t)),
   activityLog: t.activityLog ?? [{ time: t.createdAt, actor: 'System', action: 'Ticket created' }],
