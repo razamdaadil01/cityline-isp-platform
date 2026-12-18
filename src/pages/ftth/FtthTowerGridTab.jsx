@@ -7,6 +7,7 @@ import { useMicroPermission } from '../../data/rolesStore'
 import { exportWorkbook } from '../../utils/excelExport'
 import { FatDrawer, FatModal } from './FtthFatsTab'
 import { buildGridModel, unitRows, fmtDbm, cellText } from './towerGridModel'
+import { fmtDbmNum } from './ftthShared'
 
 const CHIP = {
   green: 'bg-emerald-50 border-emerald-300 text-emerald-800',
@@ -69,7 +70,7 @@ export default function FtthTowerGridTab({ project }) {
           t.shafts.forEach(s => {
             row[`${t.tower.code} ${s.code}`] = cell
               ? cell.mounted.filter(i => i.fat.shaftId === s.id)
-                  .map(i => `FAT ${i.fat.shortLabel} ${i.usage.used}/${i.usage.capacity}${i.reading ? ` · ${String(i.reading.dbm).replace('-', '−')}` : ' · no reading'}`).join(' · ')
+                  .map(i => `FAT ${i.fat.shortLabel} ${i.usage.used}/${i.usage.capacity}${i.reading ? ` · ${fmtDbmNum(i.reading.dbm)}` : ' · no reading'}`).join(' · ')
               : ''
           })
         }

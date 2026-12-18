@@ -14,6 +14,8 @@ import { getFieldConfig, subscribeFieldConfig } from '../data/fieldConfigStore'
 import { getServiceTagsForType } from '../data/serviceTags'
 import { getLeads, saveLead, nextSalesLeadId, peekNextLeadId } from '../data/leadsStore'
 import { getCurrentUser } from '../data/sessionStore'
+import FtthUnitPicker from '../components/ftth/FtthUnitPicker'
+import { buildLeadFtth, syncLeadUnit } from '../utils/ftthFlow'
 import { getFeasibilityRequests, subscribeFeasibility } from '../data/feasibilityStore'
 import { saveFollowup } from '../data/followupStore'
 import { getPlans } from '../data/packagesStore'
@@ -439,6 +441,8 @@ export default function SalesNewLead({ lead = null } = {}) {
   const [rForm, setRForm] = useState(() => isEdit && !isCorporate ? residentFormFromLead(lead) : EMPTY_RESIDENT_FORM)
   const [cForm, setCForm] = useState(() => isEdit && isCorporate ? corporateFormFromLead(lead) : EMPTY_CORPORATE_FORM)
   const [followUp, setFollowUp] = useState(EMPTY_FOLLOWUP)
+  // Optional FTTH building / unit (feasibility is computed from ftthStore).
+  const [ftthSel, setFtthSel] = useState(() => (lead?.ftth ? { projectId: lead.ftth.projectId, towerId: lead.ftth.towerId, floorId: lead.ftth.floorId, unitId: lead.ftth.unitId } : null))
   const [attempted, setAttempted] = useState(false)
   // Lives above the Resident/Corporate fork (Service Configuration card), so
   // it's kept as its own piece of state rather than duplicated into
@@ -714,7 +718,16 @@ export default function SalesNewLead({ lead = null } = {}) {
     }
   }
 
-  function saveEdit(payload) {
+  // Structured FTTH block for the lead; moves the unit to Lead (unless Connected).
+  function withFtth(payload, prevLead) {
+    const userName = getCurrentUser()?.name ?? 'System'
+    const next = ftthSel?.unitId ? buildLeadFtth(ftthSel.unitId, 'BB', prevLead?.ftth) : null
+    syncLeadUnit(prevLead?.ftth ?? null, next, userName)
+    return next || prevLead?.ftth ? { ...payload, ftth: next } : payload
+  }
+
+  function saveEdit(rawPayload) {
+    const payload = withFtth(rawPayload, lead)
     const userName = getCurrentUser()?.name ?? 'System'
     const activityEntry = {
       id: Date.now(), icon: '✏️', text: `Lead details updated by ${userName}`, user: userName, time: 'just now',
@@ -730,8 +743,9 @@ export default function SalesNewLead({ lead = null } = {}) {
   }
 
   function submitResident() {
-    const payload = residentPayload()
-    if (isEdit) { saveEdit(payload); return }
+    const raw = residentPayload()
+    if (isEdit) { saveEdit(raw); return }
+    const payload = withFtth(raw, null)
 
     const actualLeadId = nextSalesLeadId(customerType)
     const today = new Date().toISOString().slice(0, 10)
@@ -759,8 +773,9 @@ export default function SalesNewLead({ lead = null } = {}) {
   }
 
   function submitCorporate() {
-    const payload = corporatePayload()
-    if (isEdit) { saveEdit(payload); return }
+    const raw = corporatePayload()
+    if (isEdit) { saveEdit(raw); return }
+    const payload = withFtth(raw, null)
 
     const actualLeadId = nextSalesLeadId(customerType)
     const today = new Date().toISOString().slice(0, 10)
@@ -1211,6 +1226,17 @@ export default function SalesNewLead({ lead = null } = {}) {
             </div>
           </>
         )}
+
+        {/* Optional FTTH building: real unit-based feasibility from ftthStore. */}
+        <div className="bg-white rounded-2xl border border-surface-border shadow-card p-5">
+          <SectionHeader icon={Building2} title="FTTH Building (optional)" />
+          <FtthUnitPicker
+            value={ftthSel}
+            onChange={setFtthSel}
+            areaHint={isCorporate ? cForm.address?.billing?.locality || cForm.address?.billing?.area : rForm.address?.billing?.locality || rForm.address?.billing?.area}
+            exceptLeadId={lead?.id ?? null}
+          />
+        </div>
 
         {/* Follow-up card — kept from the previous form, orthogonal to Customer
             Type. Only shown at creation — editing a lead has its own

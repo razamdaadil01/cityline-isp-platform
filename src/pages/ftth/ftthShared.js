@@ -27,3 +27,7 @@ export function formatDateTime(iso) {
   if (Number.isNaN(d.getTime())) return iso
   return d.toLocaleString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })
 }
+
+// Power readings: one decimal, real minus sign — "−15.8 dBm".
+export const fmtDbmNum = v => (Math.round(Number(v) * 10) / 10).toFixed(1).replace('-', '−')
+export const fmtDbm = v => `${fmtDbmNum(v)} dBm`
