@@ -4,6 +4,7 @@
 import {
   checkUnitFeasibility, getUnit, getUnitPort, getFat, getFatPort, getFatPorts, getFloor, getTower, getShafts, getFtthProject, describePonPort,
   reservePort, activatePort, swapPort, freePort, saveUnit, addPowerReading, setFatLabelVerified, getFtthSettings,
+  suspendPort, resumePort, vacatePort, movePortToFat, reportPortFault,
 } from '../data/ftthStore'
 import { getLeads, saveLead } from '../data/leadsStore'
 import { updateCustomer } from '../data/customersData'
@@ -76,9 +77,8 @@ export function reserveForLead(leadIn, by = 'System') {
       saveLead({ ...lead, ftth: { ...f, feasibility: { result: fe.result, reasons: fe.reasons, checkedAt: new Date().toISOString() } } })
       return { ok: false, reasons: fe.reasons }
     }
-    let portId = fe.suggestedPortId
-    const suggested = getFatPort(portId)
-    if (suggested?.state === 'Vacant') freePort(portId, 'Existing drop reused for new lead', by)
+    // A Vacant port holding this unit's drop is reserved as-is (drop kept).
+    const portId = fe.suggestedPortId
     try {
       port = reservePort(portId, { leadId: lead.id, unitId: f.unitId }, by)
     } catch (e) {
@@ -137,7 +137,7 @@ export function completeFtthInstallation(inst, customer, v, by = 'System') {
     if (reserved?.state === 'Reserved') swapPort(f.portId, portId, v.swapReason || 'Engineer used a different port', by)
   }
   activatePort(portId, {
-    customerId: customer.id, unitId: f.unitId, dropLengthM: Number(v.dropLengthM), ontSerial: v.ontSerial, reason: v.reason ?? '',
+    customerId: customer.id, unitId: f.unitId, dropLengthM: Number(v.dropLengthM), ontSerial: v.ontSerial, rxDbm: Number(v.rxDbm), reason: v.reason ?? '',
   }, by)
   addPowerReading(f.fatId, { dbm: Number(v.rxDbm), wavelengthNm: 1490, meter: 'ONT Rx', engineer: by }, by)
   if (v.qrScanned) setFatLabelVerified(f.fatId, true, by)
@@ -150,10 +150,55 @@ export function completeFtthInstallation(inst, customer, v, by = 'System') {
 export function activateForCustomer(customer, unitId, by = 'System') {
   const fe = checkUnitFeasibility(unitId, 'BB')
   if (fe.result === 'Not feasible') throw new Error(fe.reasons[0])
-  let portId = fe.suggestedPortId
-  if (getFatPort(portId)?.state === 'Vacant') freePort(portId, 'Existing drop reused for new customer', by)
+  const portId = fe.suggestedPortId
+  // Re-using a Vacant drop: reserve it first (keeps the drop), then activate.
+  if (getFatPort(portId)?.state === 'Vacant') reservePort(portId, { unitId }, by)
   const port = activatePort(portId, { customerId: customer.id, unitId, dropLengthM: fe.estDropLengthM, reason: fe.estDropLengthM > getFtthSettings().maxDropLengthM ? 'Estimated drop over limit — admin onboarding' : '' }, by)
   const ftth = { projectId: fe.unit.projectId, unitId, fatId: port.fatId, portId: port.id }
   updateCustomer(customer.id, { ftth })
   return ftth
+}
+
+// ── Customer lifecycle → port state ──────────────────────────────────────
+
+// Called from CustomerDetail on suspend / reactivate / terminate / disconnect.
+// Idempotent: acts only when the port is in the matching state. Never throws.
+export function syncPortToCustomerStatus(customer, event, reason = '', by = 'System') {
+  const portId = customer?.ftth?.portId
+  if (!portId) return { ok: true, none: true }
+  const port = getFatPort(portId)
+  if (!port) return { ok: true, none: true }
+  try {
+    if (event === 'suspend' && port.state === 'Active') suspendPort(portId, reason, by)
+    else if (event === 'reactivate' && port.state === 'Suspended') resumePort(portId, reason, by)
+    else if ((event === 'terminate' || event === 'disconnected') && (port.state === 'Active' || port.state === 'Suspended')) vacatePort(portId, reason || 'Customer disconnected', by)
+    return { ok: true }
+  } catch (e) {
+    return { ok: false, error: e.message }
+  }
+}
+
+// Network-tab actions; each keeps customer.ftth pointing at the live port.
+export function changeCustomerPort(customer, toPortId, reason, by = 'System') {
+  const f = customer.ftth
+  swapPort(f.portId, toPortId, reason, by)
+  const next = { ...f, portId: toPortId }
+  updateCustomer(customer.id, { ftth: next })
+  return next
+}
+
+export function moveCustomerToFat(customer, toPortId, reason, by = 'System') {
+  const f = customer.ftth
+  const port = movePortToFat(f.portId, toPortId, reason, by)
+  const next = { ...f, fatId: port.fatId, portId: port.id }
+  updateCustomer(customer.id, { ftth: next })
+  return next
+}
+
+export function reportCustomerFault(customer, reason, moveToPortId = null, by = 'System') {
+  const f = customer.ftth
+  const port = reportPortFault(f.portId, reason, moveToPortId, by)
+  const next = { ...f, portId: port.id }
+  updateCustomer(customer.id, { ftth: next })
+  return next
 }

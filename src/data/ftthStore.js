@@ -20,7 +20,7 @@
 
 import { logAudit } from './auditLogStore'
 import hierarchyStore from './hierarchyStore'
-import { CUSTOMERS } from './customersData'
+import { CUSTOMERS, updateCustomer } from './customersData'
 import { getLeads, saveLead } from './leadsStore'
 
 // ── Master data ──────────────────────────────────────────────────────────
@@ -826,7 +826,7 @@ function nextFatSeq(shaftId, floorId) {
 function mkPort(fatId, portNo) {
   return {
     id: newId(), fatId, portNo, state: 'Free', unitId: null, customerId: null, leadId: null, legacyName: '',
-    reservedUntil: null, dropLengthM: null, ontSerial: '', history: [],
+    reservedUntil: null, dropLengthM: null, ontSerial: '', lastRxDbm: null, vacatedAt: null, lastCustomerId: null, history: [],
   }
 }
 
@@ -1019,7 +1019,7 @@ export function setFatLabelVerified(fatId, verified, by = 'System') {
 
 // ── Port state machine ──────────────────────────────────────────────────
 
-const CLEARED = { unitId: null, customerId: null, leadId: null, legacyName: '', reservedUntil: null, dropLengthM: null, ontSerial: '' }
+const CLEARED = { unitId: null, customerId: null, leadId: null, legacyName: '', reservedUntil: null, dropLengthM: null, ontSerial: '', lastRxDbm: null, vacatedAt: null, lastCustomerId: null }
 
 function portCtx(portId) {
   expireReservations()
@@ -1050,7 +1050,7 @@ function setUnitStatus(unitId, status) {
 function checkUnitServed(fat, unitId) {
   const u = getUnit(unitId)
   if (!u) throw new Error('Pick the unit this port serves.')
-  if (u.towerId !== fat.towerId || !fat.servedFloorIds.includes(u.floorId)) {
+  if (u.towerId !== fat.towerId || (!fat.servedFloorIds.includes(u.floorId) && u.coveringFatId !== fat.id)) {
     throw new Error(`Unit ${u.code} is not on a floor served by ${fat.code} (V5).`)
   }
   return u
@@ -1067,21 +1067,23 @@ function checkNotAlreadyHeld(portId, { unitId, customerId }) {
 
 export function reservePort(portId, { leadId = null, unitId, days } = {}, by = 'System') {
   const { port, fat } = portCtx(portId)
-  if (port.state !== 'Free') throw new Error(`Port ${port.portNo} is ${port.state}; only a Free port can be reserved.`)
+  // A Vacant port still holding this unit's drop is re-used as-is.
+  const reuse = port.state === 'Vacant' && port.unitId === unitId
+  if (port.state !== 'Free' && !reuse) throw new Error(`Port ${port.portNo} is ${port.state}; only a Free port can be reserved.`)
   if (fat.status === 'Retired') throw new Error(`${fat.code} is Retired.`)
   const usage = getFatUsage(fat.id)
-  if (usage.used >= usage.capacity) throw new Error(`${fat.code} is full (${usage.used}/${usage.capacity}) — reservations are blocked (V1).`)
+  if (!reuse && usage.used >= usage.capacity) throw new Error(`${fat.code} is full (${usage.used}/${usage.capacity}) — reservations are blocked (V1).`)
   checkUnitServed(fat, unitId)
   checkNotAlreadyHeld(portId, { unitId })
   const d = Number(days ?? _settings.reservationDays) || _settings.reservationDays
   const reservedUntil = new Date(Date.now() + d * 864e5).toISOString()
-  const next = commitPort(fat, port, 'Reserved', { unitId, leadId: leadId || null, reservedUntil }, { by, reason: `Reserved for ${d} day(s)`, action: 'Reserve port' })
+  const next = commitPort(fat, port, 'Reserved', { unitId, leadId: leadId || null, reservedUntil, vacatedAt: null }, { by, reason: reuse ? `Existing drop re-used, reserved for ${d} day(s)` : `Reserved for ${d} day(s)`, action: 'Reserve port' })
   const u = getUnit(unitId)
-  if (u.status === 'Passed') setUnitStatus(unitId, 'Lead')
+  if (u.status === 'Passed' || u.status === 'Disconnected') setUnitStatus(unitId, 'Lead')
   return next
 }
 
-export function activatePort(portId, { customerId = null, customerName = '', unitId, dropLengthM, ontSerial = '', reason = '' } = {}, by = 'System') {
+export function activatePort(portId, { customerId = null, customerName = '', unitId, dropLengthM, ontSerial = '', rxDbm = null, reason = '' } = {}, by = 'System') {
   const { port, fat } = portCtx(portId)
   if (port.state !== 'Free' && port.state !== 'Reserved') throw new Error(`Port ${port.portNo} is ${port.state}; only a Free or Reserved port can be activated.`)
   const uid = unitId ?? port.unitId
@@ -1099,6 +1101,7 @@ export function activatePort(portId, { customerId = null, customerName = '', uni
   const next = commitPort(fat, port, 'Active', {
     unitId: uid, customerId: customerId || null, legacyName: customerId ? '' : String(customerName).trim(),
     leadId: port.leadId, reservedUntil: null, dropLengthM: drop, ontSerial: (ontSerial ?? '').trim(),
+    lastRxDbm: rxDbm === null || rxDbm === '' || Number.isNaN(Number(rxDbm)) ? null : Math.round(Number(rxDbm) * 10) / 10,
   }, { by, reason: over ? `Drop >${_settings.maxDropLengthM} m: ${String(reason).trim()}` : String(reason).trim(), action: 'Activate port' })
   setUnitStatus(uid, 'Connected')
   return next
@@ -1120,7 +1123,7 @@ export function resumePort(portId, reason = '', by = 'System') {
 export function vacatePort(portId, reason = '', by = 'System') {
   const { port, fat } = portCtx(portId)
   if (port.state !== 'Active' && port.state !== 'Suspended') throw new Error('Only an Active or Suspended port can be vacated.')
-  const next = commitPort(fat, port, 'Vacant', { customerId: null, legacyName: '' }, { by, reason, action: 'Vacate port' })
+  const next = commitPort(fat, port, 'Vacant', { customerId: null, legacyName: '', vacatedAt: nowIso(), lastCustomerId: port.customerId ?? null }, { by, reason, action: 'Vacate port' })
   if (port.unitId) setUnitStatus(port.unitId, 'Disconnected')
   return next
 }
@@ -1149,7 +1152,7 @@ export function swapPort(fromPortId, toPortId, reason = '', by = 'System') {
   if (to.state !== 'Free') throw new Error(`Target port ${to.portNo} is ${to.state}; pick a Free port.`)
   if (!['Reserved', 'Active', 'Suspended'].includes(from.state)) throw new Error('Only a Reserved, Active or Suspended port can be swapped.')
   if (!String(reason).trim()) throw new Error('A reason is required to swap a port.')
-  const moved = { unitId: from.unitId, customerId: from.customerId, leadId: from.leadId, legacyName: from.legacyName, reservedUntil: from.reservedUntil, dropLengthM: from.dropLengthM, ontSerial: from.ontSerial }
+  const moved = { unitId: from.unitId, customerId: from.customerId, leadId: from.leadId, legacyName: from.legacyName, reservedUntil: from.reservedUntil, dropLengthM: from.dropLengthM, ontSerial: from.ontSerial, lastRxDbm: from.lastRxDbm }
   const at = nowIso()
   setPort({ ...from, ...CLEARED, state: 'Free', history: [...from.history, { at, by, fromState: from.state, toState: 'Free', customerId: from.customerId, unitId: from.unitId, reason: `Swapped to port ${to.portNo}: ${reason}` }] })
   setPort({ ...to, ...moved, state: from.state, history: [...to.history, { at, by, fromState: 'Free', toState: from.state, customerId: from.customerId, unitId: from.unitId, reason: `Swapped from port ${from.portNo}: ${reason}` }] })
@@ -1161,7 +1164,10 @@ export function swapPort(fromPortId, toPortId, reason = '', by = 'System') {
 // deliberately does not notify (it is called while components render).
 export function expireReservations(now = Date.now()) {
   const due = _fatPorts.filter(p => p.state === 'Reserved' && p.reservedUntil && Date.parse(p.reservedUntil) <= now)
-  if (!due.length) return 0
+  // A Vacant port is released after vacantDropDays (lazy check, no timers).
+  const stale = _fatPorts.filter(p => p.state === 'Vacant' && p.vacatedAt && Date.parse(p.vacatedAt) <= now - _settings.vacantDropDays * 864e5)
+  if (stale.length) releaseStaleVacant(stale, now)
+  if (!due.length) return stale.length
   const at = new Date(now).toISOString()
   const ids = new Set(due.map(p => p.id))
   _fatPorts = _fatPorts.map(p => !ids.has(p.id) ? p : {
@@ -1170,6 +1176,19 @@ export function expireReservations(now = Date.now()) {
   })
   due.forEach(p => logAudit({ action: 'Edit', module: 'FTTH', details: `Reservation expired: FAT ${getFat(p.fatId)?.code ?? p.fatId} port ${p.portNo} auto-released` }))
   return due.length
+}
+
+function releaseStaleVacant(stale, now) {
+  const at = new Date(now).toISOString()
+  const ids = new Set(stale.map(p => p.id))
+  _fatPorts = _fatPorts.map(p => !ids.has(p.id) ? p : {
+    ...p, ...CLEARED, state: 'Free',
+    history: [...p.history, { at, by: 'System', fromState: 'Vacant', toState: 'Free', customerId: p.lastCustomerId ?? null, unitId: p.unitId, reason: `Vacant for ${_settings.vacantDropDays} days — drop released` }],
+  })
+  stale.forEach(p => {
+    if (p.unitId && getUnit(p.unitId)?.status === 'Disconnected') setUnitStatus(p.unitId, 'Passed')
+    logAudit({ action: 'Edit', module: 'FTTH', details: `Vacant port released: FAT ${getFat(p.fatId)?.code ?? p.fatId} port ${p.portNo}` })
+  })
 }
 
 // ── FAT seed (MUM0001, no audit entries) ─────────────────────────────────
@@ -1227,7 +1246,7 @@ function seedFats() {
   let connected05 = f05.filter(u => u.status === 'Connected').length
   f05.forEach(u => { if (connected05 < 13 && u.status === 'Passed') { setUnitStatus(u.id, 'Connected'); connected05 += 1 } })
 
-  const customers = CUSTOMERS.filter(c => c.status === 'active' && /FTTH/i.test(c.plan ?? '')).slice(0, 20)
+  const customers = CUSTOMERS.filter(c => c.status === 'active' && String(c.id).startsWith('RES-')).slice(0, 30)
   let custIdx = 0
   let serial = 1
   const seedStates = {} // portId → special state requests
@@ -1246,6 +1265,7 @@ function seedFats() {
         next = {
           ...port, state: 'Active', unitId: u.id, customerId: cust?.id ?? null, legacyName: cust ? '' : `Resident ${u.code}`,
           dropLengthM: Math.min(35, (u.estDropLengthM ?? 15) + 2), ontSerial: `CLNT${String(serial++).padStart(6, '0')}`,
+          lastRxDbm: Math.round(((_fats.find(f => f.id === fat.id)?.powerReadings[0]?.dbm ?? -17) - 3 - (port.portNo % 5) * 0.5) * 10) / 10,
         }
       } else {
         const expired = !seedStates.expiredDone
@@ -1268,10 +1288,10 @@ function seedFats() {
   }
   // 2 Vacant, 1 Suspended (floor 05 FAT, so it reads ≥85% used), 1 Faulty.
   const active05 = _fatPorts.filter(p => p.state === 'Active' && f05.some(u => u.id === p.unitId)).sort((a, b) => a.portNo - b.portNo)
-  if (active05[0]) { patchPort(active05[0], { customerId: null, legacyName: '' }, 'Vacant', 'Customer left, drop in place'); setUnitStatus(active05[0].unitId, 'Disconnected') }
+  if (active05[0]) { patchPort(active05[0], { customerId: null, legacyName: '', lastCustomerId: active05[0].customerId, vacatedAt: new Date(Date.now() - 10 * 864e5).toISOString() }, 'Vacant', 'Customer left, drop in place'); setUnitStatus(active05[0].unitId, 'Disconnected') }
   if (active05[1]) patchPort(active05[1], {}, 'Suspended', 'Non-payment')
   const vac2 = portOf('A', 'A-0201').p ?? _fatPorts.find(p => p.state === 'Active' && getUnit(p.unitId)?.floorId !== aFloor05.id)
-  if (vac2) { patchPort(vac2, { customerId: null, legacyName: '' }, 'Vacant', 'Customer moved out'); setUnitStatus(vac2.unitId, 'Disconnected') }
+  if (vac2) { patchPort(vac2, { customerId: null, legacyName: '', lastCustomerId: vac2.customerId, vacatedAt: new Date(Date.now() - 40 * 864e5).toISOString() }, 'Vacant', 'Customer moved out'); setUnitStatus(vac2.unitId, 'Disconnected') }
   const fat08 = _fats.find(f => f.code === 'MUM0001-A-F08-S1-01')
   const freeP = _fatPorts.filter(p => p.fatId === fat08.id && p.state === 'Free').pop()
   if (freeP) patchPort(freeP, {}, 'Faulty', 'Dead port reported by field engineer')
@@ -1282,6 +1302,19 @@ function seedFats() {
     const len = i === 0 ? 38 : 42
     _fatPorts = _fatPorts.map(x => x.id === p.id ? { ...x, dropLengthM: len } : x)
     _units = _units.map(u => u.id === p.unitId ? { ...u, estDropLengthM: len } : u)
+  })
+
+  // One weak ONT Rx (warn) on the FAT with the weakest reading.
+  const weakFat = _fats.find(f => f.code === 'MUM0001-A-F07-S1-01')
+  const weakPort = _fatPorts.filter(p => p.fatId === weakFat.id && p.state === 'Active').sort((a, b) => a.portNo - b.portNo)[0]
+  if (weakPort) _fatPorts = _fatPorts.map(p => p.id === weakPort.id ? { ...p, lastRxDbm: -27.5 } : p)
+
+  // Link the real customers to their ports (customer.ftth) — customersData never imports this store.
+  _fatPorts.filter(p => p.customerId && (p.state === 'Active' || p.state === 'Suspended')).forEach(p => {
+    const fat = getFat(p.fatId)
+    const patch = { ftth: { projectId: fat.projectId, unitId: p.unitId, fatId: fat.id, portId: p.id } }
+    if (p.state === 'Suspended') patch.status = 'suspended'
+    updateCustomer(p.customerId, patch)
   })
 }
 
@@ -1367,6 +1400,139 @@ export function getFeasibleProjects() {
   return _projects.filter(p => LIFECYCLE_STAGES.indexOf(p.lifecycleStage) >= LIFECYCLE_STAGES.indexOf('RFS') && p.lifecycleStage !== 'Decommission')
 }
 
+// ── Customer network path + port moves (F6) ──────────────────────────────
+
+const HOP_RANK = { ok: 0, warn: 1, fault: 2 }
+const worst = list => list.reduce((w, s) => (HOP_RANK[s] > HOP_RANK[w] ? s : w), 'ok')
+
+// Ordered hops, customer → core, for a customer.ftth = { projectId, unitId, fatId, portId }.
+export function getCustomerNetworkPath(customerFtth) {
+  if (!customerFtth?.portId) return null
+  expireReservations()
+  const port = _fatPorts.find(p => p.id === customerFtth.portId)
+  const fat = port ? getFat(port.fatId) : null
+  if (!port || !fat) return null
+  const unit = getUnit(port.unitId ?? customerFtth.unitId)
+  const tower = getTower(fat.towerId)
+  const floor = unit ? getFloor(unit.floorId) : null
+  const project = getFtthProject(fat.projectId)
+  const shaft = _shafts.find(s => s.id === fat.shaftId)
+  const usage = getFatUsage(fat.id)
+  const lastReading = fat.powerReadings.length ? fat.powerReadings[fat.powerReadings.length - 1] : null
+  const pon = ponLoad(fat.linkedPonPortId)
+  const ponPort = fat.linkedPonPortId ? hierarchyStore.getPONPorts().find(p => p.id === fat.linkedPonPortId) : null
+  const olt = ponPort ? hierarchyStore.getOLTs().find(o => o.id === ponPort.oltId) : null
+  const site = project?.hierarchySiteId ? hierarchyStore.getSites().find(s => s.id === project.hierarchySiteId) : null
+  const warnPct = _settings.fatWarnPct
+  const base = `/ftth/projects/${project?.id}`
+
+  // Rx: this port's own activation reading, else the FAT's latest reading.
+  const rx = port.lastRxDbm ?? lastReading?.dbm ?? null
+  let rxStatus = 'ok'
+  if (rx == null) rxStatus = 'warn'
+  else if (rx < -28) rxStatus = 'fault'
+  else if (rx < -27) rxStatus = 'warn'
+
+  const dropOver = isDropOverLimit(port)
+  let fatStatus = 'ok'
+  if (usage.pct >= warnPct) fatStatus = 'warn'
+  if (!lastReading) fatStatus = 'warn'
+  if (port.state === 'Faulty') fatStatus = 'fault'
+
+  const hops = [
+    {
+      type: 'premises', title: `Unit ${unit?.code ?? '—'}`,
+      sub: `Tower ${tower?.code ?? '—'} · Floor ${floor?.code ?? '—'} · ONT ${port.ontSerial || '—'} · Rx ${rx != null ? `${(Math.round(rx * 10) / 10).toFixed(1).replace('-', '−')} dBm` : 'no reading'}`,
+      status: rxStatus, link: `${base}/tower-grid`,
+    },
+    {
+      type: 'drop', title: 'Drop cable',
+      sub: port.dropLengthM != null ? `${port.dropLengthM} m${dropOver ? ` — over ${_settings.maxDropLengthM} m limit` : ''}` : 'length not recorded',
+      status: dropOver ? 'warn' : 'ok', link: null,
+    },
+    {
+      type: 'fat', title: `FAT ${fat.shortLabel}`,
+      sub: `${fat.code} · ${fat.splitterRatio} · ${usage.used}/${usage.capacity} used · port ${port.portNo} (${port.state}) · ${lastReading ? `${(Math.round(lastReading.dbm * 10) / 10).toFixed(1).replace('-', '−')} dBm on ${lastReading.at.slice(0, 10)}` : 'no power reading'} · label ${fat.labelVerified ? 'verified' : 'not verified'}`,
+      status: fatStatus, link: `${base}/fats-ports?fat=${fat.id}`,
+    },
+    {
+      type: 'shaft', title: `Riser ${shaft?.code ?? '—'}`,
+      sub: `${shaft?.type ?? ''} · Tower ${tower?.code ?? ''}`.trim(), status: 'ok', link: `${base}/tower-grid`,
+    },
+    {
+      type: 'pon', title: `Splitter ${fat.splitterRatio} (${fat.splitterStage})`,
+      sub: `${fat.linkedS1Label || 'S1 not labelled'} · ${pon ? `${pon.label} ${pon.used}/${pon.cap} (${pon.pct}%)` : 'PON not linked'}`,
+      status: !pon ? 'warn' : pon.pct >= warnPct ? 'warn' : 'ok', link: null,
+    },
+    {
+      type: 'olt', title: olt ? olt.name : 'OLT not linked',
+      sub: ponPort ? `Slot 1 / Port ${pad2(ponPort.portNumber)}` : '—', status: olt ? 'ok' : 'warn', link: null,
+    },
+    {
+      type: 'site', title: site ? site.name : 'Site not linked',
+      sub: site ? `Hierarchy site · ${project?.code ?? ''}` : '—', status: 'ok',
+      link: site ? `/network/hierarchy/sites/${site.id}` : null,
+    },
+  ]
+  return {
+    hops, health: worst(hops.map(h => h.status)),
+    port, fat, unit, tower, project,
+    summary: {
+      project: project ? `${project.code} · ${project.name}` : '—',
+      unit: unit?.code ?? '—', fatPort: `${fat.shortLabel} · P${pad2(port.portNo)}`, pon: pon?.label ?? 'PON not linked',
+    },
+  }
+}
+
+// FATs a customer can be moved to: same tower, with free ports, on or next to the unit's floor.
+export function getMoveTargetFats(unitId, currentFatId) {
+  const unit = getUnit(unitId)
+  if (!unit) return []
+  const floors = getFloors(unit.towerId)
+  const idx = floors.findIndex(f => f.id === unit.floorId)
+  return _fats.filter(f => f.towerId === unit.towerId && f.id !== currentFatId && (f.status === 'Installed' || f.status === 'Active'))
+    .filter(f => f.servedFloorIds.includes(unit.floorId) || Math.abs(floors.findIndex(x => x.id === f.mountFloorId) - idx) <= 1)
+    .map(f => ({ fat: f, free: _fatPorts.filter(p => p.fatId === f.id && p.state === 'Free').sort((a, b) => a.portNo - b.portNo) }))
+    .filter(x => x.free.length > 0)
+}
+
+// Moves a live service (Active/Suspended) to a Free port on another FAT.
+export function movePortToFat(fromPortId, toPortId, reason = '', by = 'System') {
+  const { port: from, fat: fromFat } = portCtx(fromPortId)
+  const to = _fatPorts.find(p => p.id === toPortId)
+  const toFat = to ? getFat(to.fatId) : null
+  if (!to || !toFat) throw new Error('Target port not found.')
+  if (to.state !== 'Free') throw new Error(`Target port ${to.portNo} is ${to.state}; pick a Free port.`)
+  if (!['Active', 'Suspended'].includes(from.state)) throw new Error('Only an Active or Suspended service can be moved.')
+  if (toFat.id === fromFat.id) throw new Error('Use "Change port" to stay on the same FAT.')
+  if (toFat.towerId !== fromFat.towerId) throw new Error('The target FAT must be in the same tower.')
+  if (!String(reason).trim()) throw new Error('A reason is required to move a customer to another FAT.')
+  const at = nowIso()
+  const moved = { unitId: from.unitId, customerId: from.customerId, leadId: from.leadId, legacyName: from.legacyName, reservedUntil: null, dropLengthM: from.dropLengthM, ontSerial: from.ontSerial, lastRxDbm: from.lastRxDbm }
+  setPort({ ...from, ...CLEARED, state: 'Free', history: [...from.history, { at, by, fromState: from.state, toState: 'Free', customerId: from.customerId, unitId: from.unitId, reason: `Moved to ${toFat.shortLabel} P${pad2(to.portNo)}: ${reason}` }] })
+  setPort({ ...to, ...moved, state: from.state, history: [...to.history, { at, by, fromState: 'Free', toState: from.state, customerId: from.customerId, unitId: from.unitId, reason: `Moved from ${fromFat.shortLabel} P${pad2(from.portNo)}: ${reason}` }] })
+  // The unit is now served by the new FAT.
+  _units = _units.map(u => u.id === from.unitId ? { ...u, coveringFatId: toFat.id } : u)
+  notify()
+  logAudit({ action: 'Edit', module: 'FTTH', details: `Moved service ${fromFat.code} P${from.portNo} → ${toFat.code} P${to.portNo} (${reason})` })
+  return _fatPorts.find(p => p.id === toPortId)
+}
+
+// Customer fault on a live port: optionally move the service to a Free port on the
+// same FAT first, then mark the old port Faulty. Without a move the port goes
+// Faulty in place and keeps its customer so the outage stays visible.
+export function reportPortFault(portId, reason = '', moveToPortId = null, by = 'System') {
+  const { port, fat } = portCtx(portId)
+  if (!String(reason).trim()) throw new Error('A reason is required to report a fault.')
+  if (!['Active', 'Suspended'].includes(port.state)) throw new Error('Only an Active or Suspended port can be reported faulty here.')
+  if (moveToPortId) {
+    swapPort(portId, moveToPortId, `Fault: ${reason}`, by)
+    markPortFaulty(portId, reason, by)
+    return _fatPorts.find(p => p.id === moveToPortId)
+  }
+  return commitPort(fat, port, 'Faulty', {}, { by, reason, action: 'Report port fault' })
+}
+
 // ── Lead seed (feasible + not-feasible example) ──────────────────────────
 
 function seedFtthLeads() {
@@ -1392,8 +1558,8 @@ function seedFtthLeads() {
       },
     })
   }
-  mk('LD-401', 'Neha Kulkarni', '9820011001', 'A', 'A-0507')
-  mk('LD-402', 'Imran Shaikh', '9820011002', 'H1', 'H1-GF02')
+  mk('LD-401', 'Neha Kulkarni', '9820011001', 'A', 'A-0503')
+  mk('LD-402', 'Imran Shaikh', '9820011002', 'H1', 'H1-GF01')
 }
 
 // ── Seed ─────────────────────────────────────────────────────────────────

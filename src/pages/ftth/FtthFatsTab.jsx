@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { useSearchParams, Link } from 'react-router-dom'
 import { Plus, Pencil, X, AlertTriangle, Printer, MapPin, Search, Link2, Trash2 } from 'lucide-react'
 import Button from '../../components/ui/Button'
 import Badge from '../../components/ui/Badge'
@@ -12,7 +12,7 @@ import {
   reservePort, activatePort, suspendPort, resumePort, vacatePort, freePort, markPortFaulty, swapPort, isDropOverLimit,
   FAT_RATIOS, FAT_STAGES, FAT_PHYSICAL_PORTS, FAT_STATUSES, WAVELENGTHS_NM, USED_PORT_STATES,
 } from '../../data/ftthStore'
-import { CUSTOMERS } from '../../data/customersData'
+import { CUSTOMERS, getCustomer } from '../../data/customersData'
 import { getCurrentUser } from '../../data/sessionStore'
 import { useMicroPermission } from '../../data/rolesStore'
 import { formatDateTime, fmtDbm } from './ftthShared'
@@ -29,7 +29,12 @@ const PORT_TILE = {
 const by = () => getCurrentUser()?.name ?? 'System'
 const pad2 = v => String(v).padStart(2, '0')
 
-const custName = port => (port.customerId ? CUSTOMERS.find(c => c.id === port.customerId)?.name : '') || port.legacyName || ''
+const custName = port => (port.customerId ? getCustomer(port.customerId)?.name : '') || port.legacyName || ''
+const custLabel = port => {
+  const id = port.customerId ?? port.lastCustomerId
+  const name = (id ? getCustomer(id)?.name : '') || port.legacyName
+  return name ? `${port.customerId ? '' : 'Formerly '}${name}${id ? ` (${id})` : ''}` : ''
+}
 
 function servesText(fat) {
   const codes = fat.servedFloorIds.map(id => getFloor(id)).filter(Boolean).sort((a, b) => a.seq - b.seq).map(f => f.code)
@@ -436,7 +441,7 @@ export function FatDrawer({ fatId, canManage, onClose, onEdit, onDeleted }) {
               const unit = p.unitId ? getUnit(p.unitId) : null
               const label = unit?.code ?? custName(p)
               return (
-                <button key={p.id} type="button" onClick={() => setPortId(p.id)} title={`Port ${p.portNo} · ${p.state}${label ? ` · ${label}` : ''}`}
+                <button key={p.id} type="button" onClick={() => setPortId(p.id)} title={`Port ${p.portNo} · ${p.state}${unit ? ` · ${unit.code}` : ''}${custLabel(p) ? ` · ${custLabel(p)}` : ''}${isDropOverLimit(p) ? ' · Drop >35 m' : ''}`}
                   className={`relative rounded border px-1 py-1.5 text-center transition-colors ${PORT_TILE[p.state]} ${portId === p.id ? 'ring-2 ring-brand-blue' : ''}`}>
                   <span className="block text-xs font-bold">{p.portNo}</span>
                   <span className="block text-[9px] leading-tight truncate">{label || '—'}</span>
@@ -456,7 +461,8 @@ export function FatDrawer({ fatId, canManage, onClose, onEdit, onDeleted }) {
               <div className="flex items-center gap-2 flex-wrap text-sm">
                 <span className={`px-2 py-0.5 rounded border text-xs font-medium ${PORT_TILE[port.state]}`}>{port.state}</span>
                 {port.unitId && <span className="text-gray-600">Unit <span className="font-mono">{getUnit(port.unitId)?.code}</span></span>}
-                {custName(port) && <span className="text-gray-600">· {custName(port)}</span>}
+                {custLabel(port) && <span className="text-gray-600">· {port.customerId ? <Link className="text-brand-blue hover:underline" to={`/customers/${port.customerId}`}>{custLabel(port)}</Link> : custLabel(port)}</span>}
+                {port.state === 'Vacant' && port.vacatedAt && <span className="text-xs text-gray-500">· vacant since {formatDateTime(port.vacatedAt)} (auto-released after {getFtthSettings().vacantDropDays} days)</span>}
                 {port.dropLengthM != null && <span className="text-gray-500">· drop {port.dropLengthM} m</span>}
                 {isDropOverLimit(port) && <Flag color="red">Drop &gt;{getFtthSettings().maxDropLengthM} m</Flag>}
                 {port.reservedUntil && <span className="text-xs text-gray-500">until {formatDateTime(port.reservedUntil)}</span>}
@@ -464,7 +470,7 @@ export function FatDrawer({ fatId, canManage, onClose, onEdit, onDeleted }) {
               </div>
               {canManage && actions.length > 0 && (
                 <div className="flex flex-wrap gap-1.5">
-                  {actions.map(a => <Button key={a} size="sm" variant={a === 'faulty' ? 'danger' : 'secondary'} onClick={() => act(a)}>{ACTION_TITLE[a].replace(' port', '')}</Button>)}
+                  {actions.map(a => <Button key={a} size="sm" variant={a === 'faulty' ? 'danger' : 'secondary'} onClick={() => act(a)}>{a === 'free' && port.state === 'Vacant' ? 'Release now' : ACTION_TITLE[a].replace(' port', '')}</Button>)}
                 </div>
               )}
               <div>

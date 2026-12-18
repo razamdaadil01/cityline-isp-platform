@@ -58,6 +58,11 @@ import { renewSubscription, changePlan } from '../utils/subscriptionUtils'
 import { dispatchNotification } from '../utils/notificationDispatch'
 import { getTr069DeviceByCustomerId } from '../data/tr069Store'
 import LinkedTasksPanel from '../components/tasks/LinkedTasksPanel'
+import CustomerFtthPath from '../components/ftth/CustomerFtthPath'
+import { syncPortToCustomerStatus } from '../utils/ftthFlow'
+import { getCurrentUser } from '../data/sessionStore'
+
+import { getCustomerNetworkPath } from '../data/ftthStore'
 import {
   LineChart, Line, XAxis, YAxis, ResponsiveContainer, ReferenceLine, Tooltip as RechartTooltip,
 } from 'recharts'
@@ -65,6 +70,8 @@ import {
 // ── Mock customer dataset ────────────────────────────────────────────────────
 
 // Build a customer record from base data
+const actorName = () => getCurrentUser()?.name ?? 'System'
+
 function makeCustomerFromBase(id) {
   const base = getAllCustomers().find(c => c.id === id)
   if (!base) {
@@ -221,6 +228,7 @@ function makeCustomerFromBase(id) {
     bandwidthPackage: base.bandwidthPackage ?? null,
     subscription: base.subscription ?? null,
     activationDate: base.activationDate ?? null,
+    ftth: base.ftth ?? null,
   }
 }
 
@@ -3156,6 +3164,8 @@ function InventoryTab({ customer }) {
 // ── Tab: Network Map ─────────────────────────────────────────────────────────
 
 function NetworkMapTab({ customer }) {
+  // FTTH customers get the real path from ftthStore; the rest keep the legacy view below.
+  if (customer.ftth?.portId && getCustomerNetworkPath(customer.ftth)) return <CustomerFtthPath customer={customer} />
   const nodes = [
     { label: 'Customer CPE',    sub: customer.radius.macAddress, icon: Wifi,    color: 'text-brand-blue', bg: 'bg-brand-blue/10', active: true },
     { label: 'ONU / ONT',       sub: 'ZTE F670L · ZTEGCB3A12F4', icon: Radio,   color: 'text-emerald-600', bg: 'bg-emerald-50', active: true },
@@ -3165,7 +3175,7 @@ function NetworkMapTab({ customer }) {
   ]
   return (
     <Card>
-      <CardHeader title="Network Path" subtitle="Signal flow: Customer → Core" />
+      <CardHeader title="Network Path" subtitle="Signal flow: Customer → Core · Legacy / not mapped" />
       {/* Desktop: horizontal flow */}
       <div className="hidden md:flex items-center justify-between gap-2 overflow-x-auto py-4">
         {nodes.map((node, i) => {
@@ -4842,6 +4852,7 @@ export default function CustomerDetail() {
     ...baseCustomer,
     status: liveCustomer?.status ?? baseCustomer.status,
     disconnectedAt: liveCustomer?.disconnectedAt ?? null,
+    ftth: liveCustomer?.ftth ?? baseCustomer.ftth ?? null,
     name: liveCustomer?.name ?? baseCustomer.name,
     phone: liveCustomer?.phone ? liveCustomer.phone.replace(/(\d{5})(\d{5})/, '$1 $2') : baseCustomer.phone,
     altPhone: liveCustomer?.altPhone ?? baseCustomer.altPhone,
@@ -4995,6 +5006,7 @@ export default function CustomerDetail() {
     updateCustomer(id, { status: 'active' })
     setStatusOverride('active')
     logAudit({ module: 'Customers', action: 'Edit', details: `Customer ${id} reactivated (Suspended → Active)`, customerId: id })
+    syncPortToCustomerStatus(customer, 'reactivate', 'Customer reactivated', actorName())
     dispatchNotification('serviceRestored', customer, {}, 'Trigger')
     setReactivateModalOpen(false)
   }
@@ -5142,6 +5154,7 @@ export default function CustomerDetail() {
       updateCustomer(id, { status: 'suspended' })
       setStatusOverride('suspended')
       logAudit({ module: 'Customers', action: 'Edit', details: `Customer ${id} suspended — reason: ${reason}`, customerId: id })
+      syncPortToCustomerStatus(customer, 'suspend', reason, actorName())
       dispatchNotification('serviceSuspended', customer, {}, 'Trigger')
     } else if (statusModal === 'inactive') {
       updateCustomer(id, { status: 'inactive' })
@@ -5152,6 +5165,7 @@ export default function CustomerDetail() {
       setStatusOverride('Pending Disconnection')
       const dateMeta = requestedDate ? ` · Requested date: ${requestedDate}` : ''
       logAudit({ module: 'Customers', action: 'Edit', details: `Customer ${id} disconnection requested — reason: ${reason}${dateMeta}`, customerId: id })
+      syncPortToCustomerStatus(customer, 'terminate', `Disconnection requested: ${reason}`, actorName())
 
       // Phase 2 — auto-create the disconnection ticket, linked to this
       // customer the same way TicketCreate.jsx's manual "Raise Ticket" flow
@@ -5274,6 +5288,7 @@ export default function CustomerDetail() {
     updateCustomer(id, { status: 'Disconnected', disconnectedAt: nowIso })
     setStatusOverride('Disconnected')
     logAudit({ module: 'Customers', action: 'Edit', details: `Customer ${id} marked Disconnected`, customerId: id })
+    syncPortToCustomerStatus(customer, 'disconnected', 'Disconnection completed', actorName())
     setDisconnectModalOpen(false)
   }
 

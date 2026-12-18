@@ -1,5 +1,6 @@
 import { useState, useEffect, useMemo } from 'react'
 import { Link } from 'react-router-dom'
+import { getCustomer } from '../../data/customersData'
 import { Plus, Pencil, Trash2, Building, X, AlertTriangle, Layers3 } from 'lucide-react'
 import Button from '../../components/ui/Button'
 import Badge from '../../components/ui/Badge'
@@ -294,6 +295,18 @@ function UnitDrawer({ unitId, canEdit, onClose, projectId }) {
             )
           })()}
         </div>
+        {(() => {
+          const p = getUnitPort(unit.id)
+          const cid = p?.customerId ?? p?.lastCustomerId
+          if (!p || !['Active', 'Suspended', 'Vacant'].includes(p.state)) return null
+          const c = cid ? getCustomer(cid) : null
+          return (
+            <div className="text-sm text-gray-500">
+              <span className="text-xs text-gray-400 block">{p.state === 'Vacant' ? 'Former customer' : 'Customer'}</span>
+              {cid ? <Link to={`/customers/${cid}`} className="text-brand-blue hover:underline">{c?.name ?? cid} · {cid}</Link> : (p.legacyName || '—')}
+            </div>
+          )
+        })()}
         {error && <p className="text-sm text-red-600">{error}</p>}
       </div>
       {canEdit && (
