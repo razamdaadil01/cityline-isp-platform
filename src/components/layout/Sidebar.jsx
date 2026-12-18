@@ -24,6 +24,7 @@ import {
   FileCheck,
   BarChart2,
   MapPin,
+  Navigation,
   ClipboardCheck,
   Wrench,
   Tv2,
@@ -112,6 +113,8 @@ const NAV_ITEMS = [
     label: 'FTTH Projects',    icon: Building2,       to: '/ftth/projects',
     children: [
       { label: 'Projects',     icon: Building2, to: '/ftth/projects' },
+      { label: 'FTTH Map',     icon: MapPin,    to: '/ftth/map'      },
+      { label: 'Field view',   icon: Navigation, to: '/ftth/field'   },
       { label: 'FTTH Reports', icon: BarChart2, to: '/ftth/reports'  },
     ],
   },

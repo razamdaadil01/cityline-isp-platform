@@ -97,7 +97,7 @@ export default function PopView({ project }) {
   }
 
   if (!data) return null
-  const roleText = ROLES.filter(r => S.roles[r]).map(r => `${r} ${S.roles[r]}`).join(' · ') || '—'
+  const roleText = S.hasSwitch ? ROLES.filter(r => S.roles[r]).map(r => `${r} ${S.roles[r]}`).join(' · ') : 'no core switch at this site'
   const divTone = S.diversity === 'shared' ? 'red' : S.diversity === 'ok' ? 'green' : S.diversity === 'none' ? 'gray' : 'orange'
 
   return (
@@ -114,7 +114,7 @@ export default function PopView({ project }) {
 
       <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
         <Stat label="OLT PON ports used / free" value={`${S.ponUsed} / ${S.ponFree}`} />
-        <Stat label="Switch ports by role" value={Object.values(S.roles).reduce((a, b) => a + b, 0)}><p className="text-[10px] text-gray-400 mt-0.5">{roleText}</p></Stat>
+        <Stat label="Switch ports by role" value={S.hasSwitch ? Object.values(S.roles).reduce((a, b) => a + b, 0) : '—'}><p className="text-[10px] text-gray-400 mt-0.5">{roleText}</p></Stat>
         <Stat label={`ODF ports used (${S.odfTotal})`} value={`${S.odfUsedPct}%`} />
         <Stat label="S1 outputs used / free" value={`${S.s1Used} / ${S.s1Free}`} />
         <Stat label="Path diversity (V9)" value={S.diversity === 'shared' ? 'Shared' : S.diversity === 'ok' ? 'Diverse' : S.diversity === 'none' ? 'n/a' : 'Incomplete'} tone={S.diversity === 'shared' ? 'text-red-600' : undefined}>

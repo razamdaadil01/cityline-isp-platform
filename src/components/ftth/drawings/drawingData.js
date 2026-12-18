@@ -147,7 +147,7 @@ export function buildRackData(projectId, popKey, version = 'live') {
       if (!olt) return
       devices.push({
         key: `olt:${olt.id}`, kind: 'OLT', id: olt.id, label: olt.name, sub: olt.model ?? olt.type, ...place(`olt:${olt.id}`, 2),
-        ports: pons.map(p => ({ id: p.summary.ponPortId, no: p.summary.portNumber, label: `PON ${String(p.summary.portNumber).padStart(2, '0')}`, pct: p.summary.pct, used: p.summary.used, level: p.summary.status === 'Free' && p.summary.used === 0 ? 'free' : p.summary.used >= p.summary.effective && p.summary.effective > 0 ? 'full' : p.summary.pct >= S.fatWarnPct ? 'warn' : 'ok' })),
+        ports: pons.map(p => ({ hasS1: p.s1s.length > 0, id: p.summary.ponPortId, no: p.summary.portNumber, label: `PON ${String(p.summary.portNumber).padStart(2, '0')}`, pct: p.summary.pct, used: p.summary.used, level: p.summary.status === 'Free' && p.summary.used === 0 ? 'free' : p.summary.used >= p.summary.effective && p.summary.effective > 0 ? 'full' : p.summary.pct >= S.fatWarnPct ? 'warn' : 'ok' })),
       })
     })
   }
@@ -191,8 +191,8 @@ export function buildRackData(projectId, popKey, version = 'live') {
     totalU: S.rackUnits ?? 42, devices,
     tree,
     summary: {
-      ponUsed: ponPorts.filter(p => p.used > 0).length, ponFree: ponPorts.filter(p => p.used === 0).length, ponTotal: ponPorts.length,
-      roles, odfUsedPct: odfPorts.length ? Math.round((odfPorts.filter(p => p.state !== 'Free').length / odfPorts.length) * 100) : 0, odfTotal: odfPorts.length,
+      ponUsed: ponPorts.filter(p => p.hasS1 || p.used > 0).length, ponFree: ponPorts.filter(p => !p.hasS1 && p.used === 0).length, ponTotal: ponPorts.length,
+      roles, hasSwitch: swPorts.length > 0, odfUsedPct: odfPorts.length ? Math.round((odfPorts.filter(p => p.state !== 'Free').length / odfPorts.length) * 100) : 0, odfTotal: odfPorts.length,
       s1Used, s1Free: s1Total - s1Used, diversity: !diversity.length ? 'none' : shared.length ? 'shared' : diversity.every(d => d.complete) ? 'ok' : 'incomplete',
       diversityNote: shared.map(d => `${d.switchCode}: ${d.shared.map(s => `${s.element} ${s.value}`).join(', ')}`).join(' · '),
     },

@@ -445,7 +445,7 @@ function dataQuality(ctx) {
       const add = (type, detail, link) => rows.push({ id: `${type}-${f.id}${detail}`, type, project: p.code, object: `FAT ${f.code}`, tower: tw, detail, _link: link ?? fix('fats-ports') })
       if (isUnverified(f)) add('Unverified FAT', 'Imported FAT not yet field-verified')
       const miss = fatActiveBlockers(f)
-      if (miss.includes('geo location')) add('FAT without GIS point', 'No latitude / longitude')
+      if (miss.includes('geo location')) add('FAT without GIS point', 'No latitude / longitude', `${fix('fats-ports')}?fat=${f.id}&gis=1`)
       if (miss.includes('photo')) add('FAT without photo', 'No FAT photo uploaded')
       if (!(f.powerReadings ?? []).length) add('FAT without power reading', 'No optical power reading recorded')
       getFatPorts(f.id).filter(x => x.customerId && isUnverified(x)).forEach(x => rows.push({ id: `link-${x.id}`, type: 'Unverified customer link', project: p.code, object: `${f.code} · port ${x.portNo}`, tower: tw, detail: `Customer ${x.customerId} linked from import`, _link: fix('fats-ports') }))

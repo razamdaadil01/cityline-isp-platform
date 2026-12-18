@@ -1,4 +1,5 @@
 import { useState, useEffect, Fragment } from 'react'
+import ProjectMapCard from '../../components/ftth/map/ProjectMapCard'
 import DrawingThumbnails from '../../components/ftth/drawings/DrawingThumbnails'
 import { useParams, useNavigate, Link } from 'react-router-dom'
 import { ArrowLeft, Pencil, ChevronRight, Check, FolderKanban, MapPin, Layers, Construction, FileSpreadsheet, BarChart2 } from 'lucide-react'
@@ -285,6 +286,10 @@ export default function FtthProjectDetail() {
               <div>
                 <h3 className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">Network drawings</h3>
                 <DrawingThumbnails project={project} />
+              </div>
+              <div>
+                <h3 className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">Map</h3>
+                <ProjectMapCard project={project} />
               </div>
               <div>
                 <h3 className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">FAT usage</h3>
