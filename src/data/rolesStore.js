@@ -251,6 +251,7 @@ export const MODULE_MICRO_PERMISSIONS = {
     { key: 'editProject',      label: 'Edit FTTH project' },
     { key: 'manageMasterData', label: 'Manage master data' },
     { key: 'manageFat',        label: 'Manage FAT boxes & ports' },
+    { key: 'design',           label: 'Edit network design (OLT / PON / splitters)' },
     { key: 'approveDesign',    label: 'Approve design' },
     { key: 'setRfs',           label: 'Set RFS' },
     { key: 'importData',       label: 'Import data' },

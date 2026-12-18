@@ -54,6 +54,7 @@ export const LIFECYCLE_STATUSES = ['Planned', 'Installed', 'Active', 'Faulty', '
 export const FTTH_SETTINGS = {
   ponCapGpon: 128,
   ponCapXgs: 256,
+  maxS1PerPon: 1,
   reservationDays: 7,
   vacantDropDays: 90,
   maxDropLengthM: 35,
@@ -922,7 +923,8 @@ export function saveFat(fat, by = 'System') {
   const base = {
     servedFloorIds: [...new Set(src.servedFloorIds)], splitterRatio: ratio, splitterStage: src.splitterStage,
     physicalPorts, portCapacity,
-    linkedPonPortId: src.linkedPonPortId || null, linkedS1Label: (src.linkedS1Label ?? '').trim(),
+    // PON link + S1 label are derived from the splitter tree; never typed in.
+    linkedPonPortId: existing?.linkedPonPortId ?? null, linkedS1Label: existing?.linkedS1Label ?? '',
     geo: { lat: src.geo?.lat === '' ? null : src.geo?.lat ?? null, lng: src.geo?.lng === '' ? null : src.geo?.lng ?? null },
     photoName: src.photoName || null, status, legacyName: (src.legacyName ?? '').trim(),
   }
@@ -943,6 +945,12 @@ export function saveFat(fat, by = 'System') {
   }
   if (existing) checkStatusChange(existing.status === saved.status ? saved : { ...saved, status: existing.status }, saved.status)
   else if (saved.status === 'Active') checkStatusChange({ ...saved, status: 'Planned' }, 'Active')
+  if (existing && ratio !== existing.splitterRatio) {
+    const parent = getSplitter(getSplitter(existing.s2SplitterId)?.parentSplitterId)
+    if (parent && ratioOutputs(parent.ratio) * ratioOutputs(ratio) > ponCapFor(parent.inputPonPortId)) {
+      fail({ splitterRatio: `S1 ${parent.ratio} × S2 ${ratio} = ${ratioOutputs(parent.ratio) * ratioOutputs(ratio)} exceeds the ${ponCapFor(parent.inputPonPortId)}-port PON cap.` })
+    }
+  }
   applyCoverage(saved, { dry: true })
 
   _fats = existing ? _fats.map(f => f.id === saved.id ? saved : f) : [..._fats, saved]
@@ -954,9 +962,17 @@ export function saveFat(fat, by = 'System') {
   for (let n = have + 1; n <= portCapacity; n++) add.push(mkPort(saved.id, n))
   if (add.length) _fatPorts = [..._fatPorts, ...add]
   applyCoverage(saved)
+  if (existing) syncS2Ratio(saved)
+  else {
+    createS2(saved)
+    const want = src.linkedPonPortId
+    const s1 = want ? _splitters.find(s => s.level === 'S1' && s.inputPonPortId === want && s.outputs.some(o => !o.toSplitterId)) : null
+    if (s1) { try { connectFat(saved.id, s1.id, s1.outputs.find(o => !o.toSplitterId).no, '', by) } catch { /* stays unconnected; flagged in the Network tab */ } }
+  }
+  syncFatLinks()
   notify()
   audit({ action: existing ? 'Edit' : 'Create', module: 'FTTH', details: `${existing ? 'Updated' : 'Added'} FAT ${saved.code} (${saved.splitterRatio}, ${saved.portCapacity} ports) by ${by}` })
-  return saved
+  return getFat(saved.id)
 }
 
 export function setFatStatus(fatId, status, by = 'System') {
@@ -976,6 +992,7 @@ export function deleteFat(fatId, by = 'System') {
   if (!fat) return
   const used = _fatPorts.filter(p => p.fatId === fatId && isUsed(p)).length
   if (used > 0) throw new Error(`${fat.code} has ${used} used port(s) and can't be deleted (V13). Free the ports and Retire it instead.`)
+  dropS2OfFat(fatId)
   _fats = _fats.filter(f => f.id !== fatId)
   _fatPorts = _fatPorts.filter(p => p.fatId !== fatId)
   _units = _units.map(u => u.coveringFatId === fatId ? { ...u, coveringFatId: null, estDropLengthM: null } : u)
@@ -983,19 +1000,11 @@ export function deleteFat(fatId, by = 'System') {
   audit({ action: 'Delete', module: 'FTTH', details: `Deleted FAT ${fat.code} by ${by}` })
 }
 
-// Updates ONLY linkedPonPortId + the repatch log: code, ports, customers unchanged.
-export function relinkFatPon(fatId, newPonPortId, reason, by = 'System') {
-  const fat = getFat(fatId)
-  if (!fat) throw new Error('FAT not found.')
+// Re-parents the FAT's S2 to another S1 output (code, ports and customers unchanged).
+// target = { s1Id, outputNo }
+export function relinkFatPon(fatId, target, reason, by = 'System') {
   if (!String(reason ?? '').trim()) throw new Error('A reason is required to re-link a FAT.')
-  if (!getProjectPonPorts(fat.projectId).some(p => p.id === newPonPortId)) throw new Error("Pick a PON port of this project's OLTs.")
-  if (newPonPortId === fat.linkedPonPortId) throw new Error('The FAT is already linked to this PON port.')
-  const entry = { at: nowIso(), by, fromPon: fat.linkedPonPortId, toPon: newPonPortId, reason: reason.trim() }
-  const saved = { ...fat, linkedPonPortId: newPonPortId, repatchLog: [...fat.repatchLog, entry], updatedAt: entry.at }
-  _fats = _fats.map(f => f.id === fat.id ? saved : f)
-  notify()
-  audit({ action: 'Edit', module: 'FTTH', details: `Re-linked FAT ${fat.code}: ${describePonPort(entry.fromPon) || 'none'} → ${describePonPort(newPonPortId)} (${entry.reason})` })
-  return saved
+  return connectFat(fatId, target?.s1Id, target?.outputNo, reason, by)
 }
 
 export function addPowerReading(fatId, { dbm, wavelengthNm, meter, engineer }, by = 'System') {
@@ -1331,7 +1340,7 @@ const roundDbm = v => Math.round(Number(v) * 10) / 10
 // PON load = used ports on every FAT linked to the same PON port (for now).
 function ponLoad(ponPortId) {
   if (!ponPortId) return null
-  const cap = _settings.ponCapGpon
+  const cap = ponCapFor(ponPortId)
   const used = _fats.filter(f => f.linkedPonPortId === ponPortId)
     .reduce((s, f) => s + _fatPorts.filter(p => p.fatId === f.id && isUsed(p)).length, 0)
   return { label: describePonPort(ponPortId), used, cap, pct: cap ? Math.round((used / cap) * 100) : 0 }
@@ -1611,6 +1620,287 @@ function seedHierarchyForAndheriHeights() {
     model: 'Syrotech SY-GPON-1040', status: 'Active',
   })
   return site.id
+}
+
+// ── OLT → PON → S1 → S2 (FAT) splitter tree (P2-1) ───────────────────────
+// OLTs and PON ports stay in hierarchyStore. Splitters of FTTH projects live
+// here. fat.linkedPonPortId / fat.linkedS1Label are a cache derived from the
+// tree (syncFatLinks) so Tower Grid, customer path and feasibility keep working.
+
+export const S1_RATIOS = ['1:2', '1:4', '1:8', '1:16', '1:32']
+export const SPLITTER_TYPES = ['PLC', 'FBT']
+export const SPLITTER_STATUSES = ['Planned', 'Installed']
+export const S1_LOCATION_KINDS = ['POP', 'ODF']
+
+let _splitters = []
+
+function ponCapFor(ponPortId) {
+  const pp = hierarchyStore.getPONPorts().find(p => p.id === ponPortId)
+  const olt = pp ? hierarchyStore.getOLTs().find(o => o.id === pp.oltId) : null
+  return /xgs/i.test(olt?.type ?? '') ? _settings.ponCapXgs : _settings.ponCapGpon
+}
+const ponTypeFor = ponPortId => {
+  const pp = hierarchyStore.getPONPorts().find(p => p.id === ponPortId)
+  return hierarchyStore.getOLTs().find(o => o.id === pp?.oltId)?.type ?? 'GPON'
+}
+const usedPortsOf = fatId => _fatPorts.filter(p => p.fatId === fatId && isUsed(p)).length
+
+export function getSplitters(projectId) { return _splitters.filter(s => s.projectId === projectId) }
+export function getSplitter(id) { return _splitters.find(s => s.id === id) ?? null }
+
+// Re-derives the cached PON link + S1 label of every FAT that has an S2.
+function syncFatLinks() {
+  _fats = _fats.map(f => {
+    if (!f.s2SplitterId) return f
+    const s2 = _splitters.find(s => s.id === f.s2SplitterId)
+    const s1 = s2?.parentSplitterId ? _splitters.find(s => s.id === s2.parentSplitterId) : null
+    const pon = s1?.inputPonPortId ?? null
+    const label = s1 ? `${s1.code} out ${pad2(s2.parentOutput)}` : ''
+    return f.linkedPonPortId === pon && f.linkedS1Label === label ? f : { ...f, linkedPonPortId: pon, linkedS1Label: label }
+  })
+}
+
+function createS2(fat) {
+  const s2 = {
+    id: newId(), projectId: fat.projectId, code: `S2-${fat.code}`, level: 'S2', ratio: fat.splitterRatio, type: 'PLC',
+    location: { kind: 'FAT', refId: fat.id }, inputPonPortId: null, parentSplitterId: null, parentOutput: null,
+    outputs: Array.from({ length: ratioOutputs(fat.splitterRatio) }, (_, i) => ({ no: i + 1, toFatId: fat.id })),
+    status: fat.status === 'Planned' ? 'Planned' : 'Installed', legacyName: '', createdAt: nowIso(), history: [],
+  }
+  _splitters = [..._splitters, s2]
+  _fats = _fats.map(f => (f.id === fat.id ? { ...f, s2SplitterId: s2.id } : f))
+  return s2
+}
+
+function syncS2Ratio(fat) {
+  const s2 = _splitters.find(s => s.id === fat.s2SplitterId)
+  if (!s2 || s2.ratio === fat.splitterRatio) return
+  _splitters = _splitters.map(s => (s.id === s2.id
+    ? { ...s, ratio: fat.splitterRatio, outputs: Array.from({ length: ratioOutputs(fat.splitterRatio) }, (_, i) => ({ no: i + 1, toFatId: fat.id })), history: [...s.history, { at: nowIso(), by: 'System', action: 'Ratio', detail: `${s.ratio} → ${fat.splitterRatio}` }] }
+    : s))
+}
+
+// Removes a FAT's S2 and frees the S1 output that fed it.
+function dropS2OfFat(fatId) {
+  const fat = _fats.find(f => f.id === fatId)
+  const s2Id = fat?.s2SplitterId
+  if (!s2Id) return
+  _splitters = _splitters.filter(s => s.id !== s2Id).map(s => (s.level === 'S1' && s.outputs.some(o => o.toSplitterId === s2Id)
+    ? { ...s, outputs: s.outputs.map(o => (o.toSplitterId === s2Id ? { ...o, toSplitterId: null } : o)) } : s))
+}
+
+// Core re-parent, no validation (callers validate).
+function linkS2(s1Id, s2Id, no, entry) {
+  _splitters = _splitters.map(sp => {
+    if (sp.id === s1Id) return { ...sp, outputs: sp.outputs.map(o => (o.no === no ? { ...o, toSplitterId: s2Id } : o.toSplitterId === s2Id ? { ...o, toSplitterId: null } : o)), history: entry ? [...sp.history, entry] : sp.history }
+    if (sp.level === 'S1' && sp.outputs.some(o => o.toSplitterId === s2Id)) return { ...sp, outputs: sp.outputs.map(o => (o.toSplitterId === s2Id ? { ...o, toSplitterId: null } : o)) }
+    if (sp.id === s2Id) return { ...sp, parentSplitterId: s1Id, parentOutput: no, history: entry ? [...sp.history, entry] : sp.history }
+    return sp
+  })
+}
+
+function nextS1Code(project, tag) {
+  const t = String(tag ?? '').trim().toUpperCase()
+  const prefix = `S1-${project.code}${t ? `-${t}` : ''}-`
+  const seqs = _splitters.filter(s => s.code.startsWith(prefix)).map(s => Number(s.code.slice(prefix.length)) || 0)
+  return `${prefix}${pad2((seqs.length ? Math.max(...seqs) : 0) + 1)}`
+}
+
+export function saveS1(input, by = 'System') {
+  const project = getFtthProject(input.projectId)
+  if (!project) throw new Error('Project not found.')
+  const errors = {}
+  const pon = getProjectPonPorts(project.id).find(p => p.id === input.ponPortId)
+  const ratio = input.ratio || '1:8'
+  const type = input.type || 'PLC'
+  const kind = input.locationKind || 'ODF'
+  const ref = String(input.locationRef ?? '').trim()
+  const tag = String(input.tag ?? '').trim()
+  if (!pon) errors.ponPortId = "Pick a PON port of this project's OLTs."
+  else if (_splitters.filter(s => s.level === 'S1' && s.inputPonPortId === pon.id).length >= _settings.maxS1PerPon) errors.ponPortId = `${pon.label} already has ${_settings.maxS1PerPon} S1 splitter(s) — the maximum (maxS1PerPon).`
+  if (!S1_RATIOS.includes(ratio)) errors.ratio = 'Pick an S1 ratio.'
+  else if (pon && ratioOutputs(ratio) > ponCapFor(pon.id)) errors.ratio = `S1 ${ratio} exceeds the ${ponCapFor(pon.id)}-port PON cap.`
+  if (!SPLITTER_TYPES.includes(type)) errors.type = 'Pick PLC or FBT.'
+  if (!S1_LOCATION_KINDS.includes(kind)) errors.locationKind = 'Pick POP or ODF.'
+  if (!ref) errors.locationRef = 'Enter the POP / ODF name.'
+  if (tag && !/^[A-Za-z0-9]{1,6}$/.test(tag)) errors.tag = 'Tag must be 1–6 letters or digits.'
+  if (Object.keys(errors).length) fail(errors)
+  const at = nowIso()
+  const s1 = {
+    id: newId(), projectId: project.id, code: nextS1Code(project, tag), level: 'S1', ratio, type,
+    location: { kind, refId: ref }, inputPonPortId: pon.id, parentSplitterId: null, parentOutput: null,
+    outputs: Array.from({ length: ratioOutputs(ratio) }, (_, i) => ({ no: i + 1, toSplitterId: null })),
+    status: input.status === 'Planned' ? 'Planned' : 'Installed', legacyName: String(input.legacyName ?? '').trim(), createdAt: at,
+    history: [{ at, by, action: 'Create', detail: `${ratio} ${type} on ${pon.label}` }],
+  }
+  _splitters = [..._splitters, s1]
+  notify()
+  audit({ action: 'Create', module: 'FTTH', details: `Added S1 splitter ${s1.code} (${ratio} ${type}) on ${pon.label} in ${project.code} by ${by}` })
+  return s1
+}
+
+// Blocked when it would break the PON cap or strand FATs on removed outputs.
+export function changeS1Ratio(s1Id, ratio, by = 'System') {
+  const s1 = getSplitter(s1Id)
+  if (!s1 || s1.level !== 'S1') throw new Error('S1 splitter not found.')
+  if (!S1_RATIOS.includes(ratio)) throw new Error('Pick an S1 ratio.')
+  if (ratio === s1.ratio) throw new Error(`S1 is already ${ratio}.`)
+  const cap = ponCapFor(s1.inputPonPortId)
+  const newOuts = ratioOutputs(ratio)
+  const label = describePonPort(s1.inputPonPortId)
+  const fed = s1.outputs.filter(o => o.toSplitterId).map(o => ({ no: o.no, fat: _fats.find(f => f.s2SplitterId === o.toSplitterId) }))
+  const stranded = fed.filter(x => x.no > newOuts)
+  if (stranded.length) {
+    const x = stranded[0]
+    const used = x.fat ? usedPortsOf(x.fat.id) : 0
+    throw new Error(`${ratio} has only ${newOuts} outputs, but output ${pad2(x.no)} feeds ${x.fat?.code ?? 'a FAT'} with ${used} used port(s). Move it to another S1 first.`)
+  }
+  if (newOuts > cap) throw new Error(`S1 ${ratio} alone exceeds the ${cap}-port cap of ${label}.`)
+  const worst = fed.map(x => x.fat).filter(Boolean).reduce((m, f) => Math.max(m, ratioOutputs(f.splitterRatio)), 0)
+  if (worst && newOuts * worst > cap) throw new Error(`S1 ${ratio} × S2 1:${worst} = ${newOuts * worst} exceeds the ${cap}-port ${ponTypeFor(s1.inputPonPortId)} cap of ${label}.`)
+  const at = nowIso()
+  _splitters = _splitters.map(s => (s.id === s1.id
+    ? { ...s, ratio, outputs: Array.from({ length: newOuts }, (_, i) => s.outputs[i] ?? { no: i + 1, toSplitterId: null }), history: [...s.history, { at, by, action: 'Ratio', detail: `${s.ratio} → ${ratio}` }] }
+    : s))
+  notify()
+  audit({ action: 'Edit', module: 'FTTH', details: `S1 ${s1.code} ratio ${s1.ratio} → ${ratio} by ${by}` })
+  return getSplitter(s1.id)
+}
+
+// Connects (or moves) a FAT's S2 to an S1 output.
+export function connectFat(fatId, s1Id, outputNo, reason = '', by = 'System') {
+  const fat = getFat(fatId)
+  if (!fat) throw new Error('FAT not found.')
+  const s1 = getSplitter(s1Id)
+  if (!s1 || s1.level !== 'S1') throw new Error('Pick an S1 splitter output.')
+  if (s1.projectId !== fat.projectId) throw new Error('The S1 splitter belongs to another project.')
+  const s2 = getSplitter(fat.s2SplitterId)
+  if (!s2) throw new Error(`${fat.code} has no S2 splitter.`)
+  const no = Number(outputNo)
+  const out = s1.outputs.find(o => o.no === no)
+  if (!out) throw new Error(`${s1.code} has no output ${outputNo}.`)
+  if (out.toSplitterId && out.toSplitterId !== s2.id) {
+    const other = _fats.find(f => f.s2SplitterId === out.toSplitterId)
+    throw new Error(`Output ${pad2(no)} of ${s1.code} already feeds ${other?.code ?? 'another FAT'} — an S1 output feeds only one S2.`)
+  }
+  if (s2.parentSplitterId === s1.id && s2.parentOutput === no) throw new Error('The FAT is already fed from this output.')
+  const moving = !!s2.parentSplitterId
+  if (moving && !String(reason).trim()) throw new Error('A reason is required to move a FAT to another S1 output.')
+  const cap = ponCapFor(s1.inputPonPortId)
+  const prod = ratioOutputs(s1.ratio) * ratioOutputs(s2.ratio)
+  if (prod > cap) throw new Error(`S1 ${s1.ratio} × S2 ${s2.ratio} = ${prod} exceeds the ${cap}-port cap of ${describePonPort(s1.inputPonPortId)}.`)
+  const used = usedPortsOf(fat.id)
+  const load = ponLoad(s1.inputPonPortId)
+  if (fat.linkedPonPortId !== s1.inputPonPortId && load && load.used + used > cap) throw new Error(`Moving ${fat.code} (${used} used ports) would put ${describePonPort(s1.inputPonPortId)} at ${load.used + used}/${cap} — over its cap.`)
+  const at = nowIso()
+  const fromPon = fat.linkedPonPortId, fromLabel = fat.linkedS1Label
+  const toLabel = `${s1.code} out ${pad2(no)}`
+  linkS2(s1.id, s2.id, no, { at, by, action: moving ? 'Move' : 'Connect', detail: `${fat.code} → out ${pad2(no)}${reason ? ` (${String(reason).trim()})` : ''}` })
+  _fats = _fats.map(f => (f.id === fat.id ? { ...f, repatchLog: [...f.repatchLog, { at, by, fromPon, toPon: s1.inputPonPortId, fromLabel, toLabel, reason: String(reason).trim() }], updatedAt: at } : f))
+  syncFatLinks()
+  notify()
+  audit({ action: 'Edit', module: 'FTTH', details: `${moving ? 'Moved' : 'Connected'} FAT ${fat.code}: ${fromLabel || 'no parent'} → ${toLabel}${reason ? ` (${String(reason).trim()})` : ''} by ${by}` })
+  return getFat(fat.id)
+}
+
+// Free S1 outputs of a project (for Connect / Move pickers).
+export function getFreeS1Outputs(projectId) {
+  const out = []
+  _splitters.filter(s => s.projectId === projectId && s.level === 'S1').forEach(s1 => {
+    s1.outputs.filter(o => !o.toSplitterId).forEach(o => out.push({ s1Id: s1.id, outputNo: o.no, label: `${s1.code} out ${pad2(o.no)} · ${describePonPort(s1.inputPonPortId)}` }))
+  })
+  return out.sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true }))
+}
+
+export function getFatFeed(fatId) {
+  const fat = getFat(fatId)
+  const s2 = fat ? getSplitter(fat.s2SplitterId) : null
+  const s1 = s2?.parentSplitterId ? getSplitter(s2.parentSplitterId) : null
+  if (!s1) return null
+  return { s1, s2, outputNo: s2.parentOutput, ponPortId: s1.inputPonPortId, ponLabel: describePonPort(s1.inputPonPortId), text: `${describePonPort(s1.inputPonPortId)} · ${s1.code} out ${pad2(s2.parentOutput)}` }
+}
+
+// One row per PON port of the project's OLTs.
+export function getPonSummaries(projectId) {
+  expireReservations()
+  const warn = _settings.fatWarnPct
+  return getProjectPonPorts(projectId).map(pon => {
+    const s1 = _splitters.find(s => s.level === 'S1' && s.inputPonPortId === pon.id) ?? null
+    const cap = ponCapFor(pon.id)
+    const load = ponLoad(pon.id)
+    const attached = _fats.filter(f => f.linkedPonPortId === pon.id)
+    const s2Max = attached.reduce((m, f) => Math.max(m, ratioOutputs(f.splitterRatio)), 0)
+    const s1Out = s1 ? ratioOutputs(s1.ratio) : 0
+    const theoretical = s1Out * s2Max
+    const outputsUsed = s1 ? s1.outputs.filter(o => o.toSplitterId).length : 0
+    const pct = cap ? Math.round((load.used / cap) * 100) : 0
+    const status = !s1 && load.used === 0 ? 'Free' : load.used >= cap ? 'Full' : pct >= warn ? `≥${warn}%` : 'In use'
+    return {
+      ponPortId: pon.id, oltId: pon.oltId, oltName: pon.oltName, portNumber: pon.portNumber, label: pon.label, oltType: ponTypeFor(pon.id),
+      cap, s1, s1Ratio: s1?.ratio ?? null, s2Ratio: s2Max ? `1:${s2Max}` : null, theoretical, used: load.used, pct, status,
+      outputsTotal: s1Out, outputsUsed, outputsFree: s1Out - outputsUsed, fats: attached.length, overCap: theoretical > cap || load.used > cap,
+    }
+  })
+}
+
+// OLT → PON → S1 → outputs → FAT, with issues flagged.
+export function getNetworkTree(projectId) {
+  const sums = getPonSummaries(projectId)
+  const sumBy = new Map(sums.map(s => [s.ponPortId, s]))
+  const oltIds = [...new Set(sums.map(s => s.oltId))]
+  const olts = oltIds.map(oid => {
+    const olt = hierarchyStore.getOLTs().find(o => o.id === oid)
+    const pons = sums.filter(s => s.oltId === oid).sort((a, b) => a.portNumber - b.portNumber).map(summary => {
+      const s1s = _splitters.filter(s => s.level === 'S1' && s.inputPonPortId === summary.ponPortId).map(s1 => ({
+        s1,
+        outputs: s1.outputs.map(o => {
+          const fats = _fats.filter(f => {
+            const s2 = _splitters.find(s => s.id === f.s2SplitterId)
+            return s2?.parentSplitterId === s1.id && s2.parentOutput === o.no
+          })
+          return { no: o.no, fat: fats[0] ?? null, fats, usage: fats[0] ? getFatUsage(fats[0].id) : null, duplicate: fats.length > 1 }
+        }),
+      }))
+      return { summary, s1s }
+    })
+    return { olt, pons }
+  })
+  const unparented = _fats.filter(f => f.projectId === projectId && f.status !== 'Retired' && !f.linkedPonPortId)
+  return { olts, unparented }
+}
+
+// FATs created before the tree existed (and the seed) get an S2; S1s per the plan.
+function seedSplitterTree() {
+  _fats.forEach(f => { if (!f.s2SplitterId) createS2(f) })
+  const project = _projects.find(p => p.code === 'MUM0001')
+  if (!project) return
+  const olt = hierarchyStore.getOLTs().find(o => o.name === 'OLT-MUM0001-01')
+  const pon = n => hierarchyStore.getPONPorts(olt?.id).find(p => p.portNumber === n)?.id ?? null
+  const plan = [
+    { pon: 1, tag: 'A', ratio: '1:8', odf: 'ODF-A-GF', tower: 'A', floors: ['01', '02', '03', '04', '05', '06', '07', '08'] },
+    { pon: 2, tag: 'A', ratio: '1:2', odf: 'ODF-A-GF', tower: 'A', floors: ['09', '10'] },
+    { pon: 3, tag: 'H1', ratio: '1:8', odf: 'ODF-H1-GF', tower: 'H1', floors: ['01', '02', '03', '04', '05', '06', '07'] },
+    { pon: 4, tag: 'H1', ratio: '1:2', odf: 'ODF-H1-GF', tower: 'H1', floors: ['08', '09'] },
+  ]
+  plan.forEach(p => {
+    const ponId = pon(p.pon)
+    if (!ponId) return
+    const at = nowIso()
+    const s1 = {
+      id: newId(), projectId: project.id, code: nextS1Code(project, p.tag), level: 'S1', ratio: p.ratio, type: 'PLC',
+      location: { kind: 'ODF', refId: p.odf }, inputPonPortId: ponId, parentSplitterId: null, parentOutput: null,
+      outputs: Array.from({ length: ratioOutputs(p.ratio) }, (_, i) => ({ no: i + 1, toSplitterId: null })),
+      status: 'Installed', legacyName: '', createdAt: at, history: [{ at, by: 'System', action: 'Create', detail: 'Seeded' }],
+    }
+    _splitters = [..._splitters, s1]
+    const tower = _towers.find(t => t.projectId === project.id && t.code === p.tower)
+    p.floors.forEach((fc, i) => {
+      const floor = _floors.find(f => f.towerId === tower?.id && f.code === fc)
+      const fat = floor && _fats.find(f => f.towerId === tower.id && f.mountFloorId === floor.id)
+      if (fat) linkS2(s1.id, fat.s2SplitterId, i + 1, { at, by: 'System', action: 'Connect', detail: `${fat.code} → out ${pad2(i + 1)}` })
+    })
+  })
+  syncFatLinks()
 }
 
 // ── Excel import (F7) ────────────────────────────────────────────────────
@@ -2006,13 +2296,12 @@ function evalFat(pid, v, ctx, rowNo = 0) {
 
   const next = {
     splitterRatio: ratio, physicalPorts: ports, status, servedFloorIds: served,
-    linkedPonPortId: pon?.id ?? (ex?.linkedPonPortId ?? null), linkedS1Label: S(v.splitterLabel) || ex?.linkedS1Label || '', legacyName: legacy || ex?.legacyName || '',
+    linkedPonPortId: ex ? ex.linkedPonPortId : (pon?.id ?? null), linkedS1Label: ex?.linkedS1Label ?? '', legacyName: legacy || ex?.legacyName || '',
   }
   if (!ex) return out('New', [], warnings, { plan: { tower, shaft, mount, next } })
   diff(changed, 'Ratio', ex.splitterRatio, next.splitterRatio); diff(changed, 'Ports', ex.physicalPorts, next.physicalPorts)
   if (S(v.status)) diff(changed, 'Status', ex.status, next.status)
   diff(changed, 'Covers floors', [...ex.servedFloorIds].sort(), [...next.servedFloorIds].sort())
-  diff(changed, 'PON link', ex.linkedPonPortId, next.linkedPonPortId); diff(changed, 'Splitter label', ex.linkedS1Label, next.linkedS1Label)
   diff(changed, 'Legacy name', ex.legacyName, next.legacyName)
   return changed.length ? out('Update', [], warnings, { changed, plan: { ex, tower, shaft, mount, next } }) : out('Unchanged', [`No differences from ${ex.code}.`], warnings)
 }
@@ -2242,6 +2531,7 @@ export function undoImportBatch(batchId, by = 'System') {
     const cur = getRec(c.kind, c.id)
     if (c.before === null) {
       if (c.kind === 'fat') {
+        dropS2OfFat(c.id)
         _fatPorts = _fatPorts.filter(p => p.fatId !== c.id)
         _units = _units.map(u => (u.coveringFatId === c.id ? { ...u, coveringFatId: null, estDropLengthM: null } : u))
       }
@@ -2261,6 +2551,7 @@ export function undoImportBatch(batchId, by = 'System') {
     }
   })
   _towers.forEach(t => syncFloorCounts(t.id))
+  syncFatLinks()
   _importBatches = _importBatches.map(x => (x.id === batchId ? { ...x, status: 'Undone', undoneAt: nowIso(), undoneBy: by } : x))
   notify()
   logAudit({ action: 'Delete', module: 'FTTH', details: `Undid import batch ${batchId} (${IMPORT_TYPES[b.type].label}, ${b.fileName}): reverted ${b.changes.length} record(s) — by ${by}` })
@@ -2454,6 +2745,7 @@ function initSeed() {
 
   seedLocationTree()
   seedFats()
+  seedSplitterTree()
   seedFtthLeads()
   seedImportData()
 }
