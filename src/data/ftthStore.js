@@ -243,6 +243,8 @@ export function saveFtthProject(project, by = 'System') {
       createdAt: existing.createdAt,
       createdBy: existing.createdBy,
       stageHistory: existing.stageHistory,
+      designVersions: existing.designVersions,
+      overrides: existing.overrides ?? [],
       areaRef: { ...EMPTY_AREA_REF, ...(project.areaRef ?? existing.areaRef) },
       updatedAt: nowIso(),
     }
@@ -262,6 +264,8 @@ export function saveFtthProject(project, by = 'System') {
       totalHP: Number(project.totalHP) || 0,
       lifecycleStage: stage,
       stageHistory: [{ stage, at, by, note: 'Project created' }],
+      designVersions: [{ no: 1, status: 'Draft', createdAt: at, createdBy: by, submittedAt: null, submittedBy: null, approvedAt: null, approvedBy: null, rejectedReason: '', note: 'Initial design', snapshot: null, diffFromPrev: [] }],
+      overrides: [],
       id: newId(),
       code,
       createdAt: at, updatedAt: at, createdBy: by,
@@ -283,6 +287,7 @@ export function setLifecycleStage(id, stage, { by = 'System', note = '' } = {}) 
   if (!project) return null
   if (!LIFECYCLE_STAGES.includes(stage)) throw new Error('Unknown lifecycle stage.')
   if (project.lifecycleStage === stage) return project
+  checkStageGate(project, stage)
   const at = nowIso()
   const saved = {
     ...project,
@@ -908,7 +913,7 @@ function validateFat(f, existing) {
 
 // ── FAT CRUD ─────────────────────────────────────────────────────────────
 
-export function saveFat(fat, by = 'System') {
+function _saveFat(fat, by = 'System') {
   const existing = fat.id ? getFat(fat.id) : null
   // Location (tower / shaft / mount floor / seq) is identity: fixed once created.
   const src = existing ? { ...fat, towerId: existing.towerId, shaftId: existing.shaftId, mountFloorId: existing.mountFloorId } : fat
@@ -995,7 +1000,7 @@ export function setFatStatus(fatId, status, by = 'System') {
   return saved
 }
 
-export function deleteFat(fatId, by = 'System') {
+function _deleteFat(fatId, by = 'System') {
   const fat = getFat(fatId)
   if (!fat) return
   const used = _fatPorts.filter(p => p.fatId === fatId && isUsed(p)).length
@@ -1729,7 +1734,7 @@ function nextS1Code(project, tag) {
   return `${prefix}${pad2((seqs.length ? Math.max(...seqs) : 0) + 1)}`
 }
 
-export function saveS1(input, by = 'System') {
+function _saveS1(input, by = 'System') {
   const project = getFtthProject(input.projectId)
   if (!project) throw new Error('Project not found.')
   const errors = {}
@@ -1763,7 +1768,7 @@ export function saveS1(input, by = 'System') {
 }
 
 // Blocked when it would break the PON cap or strand FATs on removed outputs.
-export function changeS1Ratio(s1Id, ratio, by = 'System') {
+function _changeS1Ratio(s1Id, ratio, by = 'System') {
   const s1 = getSplitter(s1Id)
   if (!s1 || s1.level !== 'S1') throw new Error('S1 splitter not found.')
   if (!S1_RATIOS.includes(ratio)) throw new Error('Pick an S1 ratio.')
@@ -1791,7 +1796,7 @@ export function changeS1Ratio(s1Id, ratio, by = 'System') {
 }
 
 // Connects (or moves) a FAT's S2 to an S1 output.
-export function connectFat(fatId, s1Id, outputNo, reason = '', by = 'System') {
+function _connectFat(fatId, s1Id, outputNo, reason = '', by = 'System') {
   const fat = getFat(fatId)
   if (!fat) throw new Error('FAT not found.')
   const s1 = getSplitter(s1Id)
@@ -1935,7 +1940,7 @@ export const FRAME_KINDS = ['ODF', 'FMS']
 export const FRAME_PORTS_PER_TRAY = [12, 24]
 export const CABLE_TYPES = ['Feeder', 'Riser', 'Drop']
 export const CABLE_FIBER_COUNTS = [2, 6, 12, 24, 48, 96]
-export const CABLE_STATUSES = ['Planned', 'Laid', 'Spliced', 'Tested']
+export const CABLE_STATUSES = ['Planned', 'Laid', 'Spliced', 'Tested', 'Retired']
 export const CORE_STATES = ['Free', 'Used', 'Reserved', 'Faulty', 'Dark']
 export const TIA_598 = ['Blue', 'Orange', 'Green', 'Brown', 'Slate', 'White', 'Red', 'Black', 'Yellow', 'Violet', 'Rose', 'Aqua']
 export const DUCT_ROUTES = ['Building entry', 'Shaft', 'Basement']
@@ -2007,7 +2012,7 @@ export function getDucts(projectId) {
 export function getDuctFill(duct) {
   const used = duct.cables.length + (duct.legacyCables ?? 0)
   const pct = duct.capacityCables ? Math.round((used / duct.capacityCables) * 100) : 0
-  return { used, pct, warn: pct >= CORE_WARN_PCT }
+  return { used, pct, warn: pct > _settings.ductWarnPct, block: pct > _settings.ductBlockPct }
 }
 
 // ── Frame ↔ core wiring ─────────────────────────────────────────────────
@@ -2035,7 +2040,7 @@ function wirePort(frame, portNo, core, { s1Id = null, output = null, riserCoreId
 }
 
 // Validated patch / splice of a free core to a free frame port.
-export function patchCoreToPort(frameId, portNo, coreId, opts = {}, by = 'System') {
+function _patchCoreToPort(frameId, portNo, coreId, opts = {}, by = 'System') {
   const frame = getFrame(frameId)
   if (!frame) throw new Error('Frame not found.')
   const no = Number(portNo)
@@ -2076,7 +2081,7 @@ export function patchCoreToPort(frameId, portNo, coreId, opts = {}, by = 'System
   audit({ action: 'Edit', module: 'FTTH', details: `${frame.kind === 'ODF' ? 'Patched' : 'Spliced'} ${coreLabel(core)} at ${frame.code} ${framePortLabel(frame, no)} by ${by}` })
 }
 
-export function markCoreFaulty(coreId, reason, by = 'System') {
+function _markCoreFaulty(coreId, reason, by = 'System') {
   const core = getCore(coreId)
   if (!core) throw new Error('Core not found.')
   if (!String(reason ?? '').trim()) throw new Error('A reason is required to mark a core faulty.')
@@ -2089,7 +2094,7 @@ export function markCoreFaulty(coreId, reason, by = 'System') {
 }
 
 // Moves a core's signal (both ends, frame ports, tap points) to a free core of the same cable.
-export function reassignCore(coreId, toCoreId, reason, by = 'System') {
+function _reassignCore(coreId, toCoreId, reason, by = 'System') {
   const from = getCore(coreId), to = getCore(toCoreId)
   if (!from || !to) throw new Error('Core not found.')
   if (from.cableId !== to.cableId) throw new Error('Pick a core of the same cable.')
@@ -2134,7 +2139,7 @@ function nextCableCode(project, type, tag) {
 // input: { projectId, type, fiberCount, lengthM, status, ductId, legacyName,
 //   Feeder: fromFrameId (ODF), toFrameId (FMS)
 //   Riser:  fromFrameId (FMS), shaftId, fatIds[] }
-export function saveCable(input, by = 'System') {
+function _saveCable(input, by = 'System') {
   const project = getFtthProject(input.projectId)
   if (!project) throw new Error('Project not found.')
   const errors = {}
@@ -2176,13 +2181,14 @@ export function saveCable(input, by = 'System') {
     if (type === 'Riser' && shaft && duct.shaftId !== shaft.id) errors.ductId = 'The duct must be in the riser’s shaft.'
     if (type === 'Feeder' && duct.route === 'Shaft') errors.ductId = 'A feeder runs in a building-entry or basement duct.'
     if (getDuctFill(duct).used >= duct.capacityCables) errors.ductId = `${duct.code} is full.`
+    else if (ductFillAfterAdd(duct) > _settings.ductBlockPct) errors.ductId = `V11: ${duct.code} would be ${ductFillAfterAdd(duct)}% full — the limit is ${_settings.ductBlockPct}%.`
   }
   if (Object.keys(errors).length) fail(errors)
   const at = nowIso()
   const cable = {
     id: newId(), projectId: project.id, code: nextCableCode(project, type, tag), type, fiberCount, tubes: Math.ceil(fiberCount / 12),
     from: { kind: 'Frame', refId: from.id, portNo: null }, to, lengthM, ductId: duct?.id ?? null, shaftId: shaft?.id ?? null,
-    status, legacyName: String(input.legacyName ?? '').trim(), tapPoints: [], history: [hist(by, 'Create', `${fiberCount}F ${type}`)], createdAt: at,
+    status, service: input.service === 'ILL' ? 'ILL' : 'BB', legacyName: String(input.legacyName ?? '').trim(), tapPoints: [], history: [hist(by, 'Create', `${fiberCount}F ${type}`)], createdAt: at,
   }
   _cables = [..._cables, cable]
   _cores = [..._cores, ...buildCores(cable.id, fiberCount)]
@@ -2205,7 +2211,7 @@ function assignTapCore(cableId, fatId, coreNo = null) {
   return core
 }
 
-export function addCableToDuct(ductId, cableId, by = 'System') {
+function _addCableToDuct(ductId, cableId, by = 'System') {
   syncShaftDucts()
   const duct = _ducts.find(d => d.id === ductId)
   const cable = getCable(cableId)
@@ -2217,6 +2223,7 @@ export function addCableToDuct(ductId, cableId, by = 'System') {
   if (cable.type === 'Riser' && duct.shaftId !== cable.shaftId) throw new Error('A riser can only use a duct of its own shaft.')
   if (cable.type === 'Feeder' && duct.route === 'Shaft') throw new Error('A feeder runs in a building-entry or basement duct.')
   if (getDuctFill(duct).used >= duct.capacityCables) throw new Error(`${duct.code} is full (${duct.capacityCables} cables).`)
+  if (ductFillAfterAdd(duct) > _settings.ductBlockPct) throw new Error(`V11: adding ${cable.code} would make ${duct.code} ${ductFillAfterAdd(duct)}% full — the limit is ${_settings.ductBlockPct}%.`)
   _ducts = _ducts.map(d => (d.id === duct.id ? { ...d, cables: [...d.cables, cable.id] } : d))
   setCable({ ...cable, ductId: duct.id, history: [...cable.history, hist(by, 'Duct', `into ${duct.code}`)] })
   notify()
@@ -2360,7 +2367,7 @@ function seedPassivePlant() {
   const mkCable = (code, type, fiber, from, to, lengthM, shaftId) => {
     const c = {
       id: newId(), projectId: project.id, code, type, fiberCount: fiber, tubes: Math.ceil(fiber / 12), from, to, lengthM, ductId: null, shaftId: shaftId ?? null,
-      status: 'Tested', legacyName: '', tapPoints: [], history: [hist(by, 'Create', 'Seeded')], createdAt: nowIso(),
+      status: 'Tested', service: 'BB', legacyName: '', tapPoints: [], history: [hist(by, 'Create', 'Seeded')], createdAt: nowIso(),
     }
     _cables = [..._cables, c]
     _cores = [..._cores, ...buildCores(c.id, fiber)]
@@ -2415,7 +2422,7 @@ function seedPassivePlant() {
     { code: 'RSR-H1-S1-01', shaft: 'S1', fiber: 12, len: 42, floors: ['01', '02', '03', '04', '05'] },
     { code: 'RSR-H1-S2-01', shaft: 'S2', fiber: 12, len: 42, floors: ['06', '07', '08', '09', '10'] },
   ])
-  // Warnings to show: 1 faulty SPARE riser core (no live signal), 2 dark riser spares, an 85%-full duct.
+  // Warnings to show: 1 faulty SPARE riser core (no live signal), 2 dark riser spares, a 45%-full duct (V11 warn).
   const spare = getCores(a.rcables[0].cable.id)[11]
   setCore({ ...getCore(spare.id), state: 'Faulty', faultReason: 'Cracked fibre found at splice tray (spare)' })
   // Fail demo: H1-F10 has no S1 parent and no riser tap, and is still Planned.
@@ -2427,7 +2434,7 @@ function seedPassivePlant() {
   if (h5) _fats = _fats.map(f => (f.id === h5.id ? { ...f, extraJoints: { connectors: 6, splices: 4 } } : f))
   getCores(a.rcables[0].cable.id).slice(-2).forEach(c => setCore({ ...c, state: 'Dark' }))
   const busy = shaftDuct(A, 'S1').duct
-  _ducts = _ducts.map(d => (d.id === busy.id ? { ...d, legacyCables: 16, capacityCables: 20 } : d))
+  _ducts = _ducts.map(d => (d.id === busy.id ? { ...d, legacyCables: 8, capacityCables: 20 } : d))
   _cables = _cables.map(c => (c.code === 'RSR-A-S1-01' ? { ...c, ductId: busy.id } : c))
 }
 
@@ -2582,6 +2589,540 @@ export function getBudgetSummary(projectId) {
   rows.forEach(r => { counts[r.trace.budget.result] += 1 })
   const worst = [...rows].sort((a, b) => (a.trace.missing.length ? -1e9 : a.trace.budget.marginDb) - (b.trace.missing.length ? -1e9 : b.trace.budget.marginDb)).slice(0, 3)
   return { total: rows.length, counts, worst }
+}
+
+
+// ── Design-edit hooks (P2-4): every successful design edit may open / reset a version ──
+const designTouch = (projectId, by) => { if (projectId) touchDesign(projectId, by) }
+export function saveFat(fat, by = 'System') { const r = _saveFat(fat, by); designTouch(r?.projectId, by); return r }
+export function deleteFat(fatId, by = 'System') { const pid = getFat(fatId)?.projectId; _deleteFat(fatId, by); designTouch(pid, by) }
+export function saveS1(input, by = 'System') { const r = _saveS1(input, by); designTouch(r?.projectId ?? input?.projectId, by); return r }
+export function changeS1Ratio(s1Id, ratio, by = 'System') { const r = _changeS1Ratio(s1Id, ratio, by); designTouch(getSplitter(s1Id)?.projectId, by); return r }
+export function connectFat(fatId, s1Id, outputNo, reason = '', by = 'System') { const r = _connectFat(fatId, s1Id, outputNo, reason, by); designTouch(getFat(fatId)?.projectId, by); return r }
+export function saveCable(input, by = 'System') { const r = _saveCable(input, by); designTouch(r?.projectId ?? input?.projectId, by); return r }
+export function addCableToDuct(ductId, cableId, by = 'System') { const r = _addCableToDuct(ductId, cableId, by); designTouch(getCable(cableId)?.projectId, by); return r }
+export function patchCoreToPort(frameId, portNo, coreId, opts = {}, by = 'System') { const r = _patchCoreToPort(frameId, portNo, coreId, opts, by); designTouch(getFrame(frameId)?.projectId, by); return r }
+export function markCoreFaulty(coreId, reason, by = 'System') { const r = _markCoreFaulty(coreId, reason, by); designTouch(getCable(getCore(coreId)?.cableId)?.projectId, by); return r }
+export function reassignCore(coreId, toCoreId, reason, by = 'System') { const r = _reassignCore(coreId, toCoreId, reason, by); designTouch(getCable(getCore(coreId)?.cableId)?.projectId, by); return r }
+
+// ── Validation engine V1–V15 (P2-4) ──────────────────────────────────────
+// One rule function per spec §8.1 rule; validateProject() runs them all and the
+// per-action guards (duct fill, retire, activation) reuse the same helpers.
+
+const LIVE_PORT_STATES = ['Reserved', 'Active', 'Suspended']
+const liveCountOfFat = fatId => _fatPorts.filter(p => p.fatId === fatId && isUsed(p)).length
+
+export const VALIDATION_RULES = [
+  { id: 'V1', title: 'Used ports on a FAT (Reserved + Active + Suspended + Vacant with drop) never exceed its port count', action: 'Block' },
+  { id: 'V2', title: 'Planned subscribers on a PON never exceed its cap (128 GPON, 256 XGS-PON)', action: 'Block' },
+  { id: 'V3', title: 'Planned loss + 3 dB margin within the PON optic class budget', action: 'Block approval (project head can override with a reason)' },
+  { id: 'V4', title: 'One customer service on one FAT port; one port holds one service', action: 'Block' },
+  { id: 'V5', title: 'A unit can only be served by a FAT in the same tower (or a FAT whose served range includes it)', action: 'Block' },
+  { id: 'V6', title: 'Every Active FAT has an Active input core and a Spare core on its riser', action: 'Warn' },
+  { id: 'V7', title: 'Every splitter output, ODF port and core has at most one connection on each side', action: 'Block' },
+  { id: 'V8', title: 'ILL and broadband never share a core, FMS, duct or cable', action: 'Block' },
+  { id: 'V9', title: 'Core switch Path A and Path B share no chamber, duct, cable or FMS', action: 'Warn (red flag on POP)' },
+  { id: 'V10', title: 'IDs follow section 3 and are unique; tower, floor and shaft come from master data', action: 'Block' },
+  { id: 'V11', title: 'Duct fill over 40% warn, over 60% block', action: 'Warn / Block' },
+  { id: 'V12', title: 'FAT cannot go Active without GIS point, photo and one power reading', action: 'Block' },
+  { id: 'V13', title: 'A FAT, splitter, cable or PON with live services cannot be deleted; only retired after migration', action: 'Block' },
+  { id: 'V14', title: 'Reservation expires after 7 days without a booked installation', action: 'Auto-release' },
+  { id: 'V15', title: 'Drop cable length over 35 m, planned or installed', action: 'Flag for review; reason required to close the work order' },
+]
+
+const svcOfCable = c => c.service ?? 'BB'
+const svcOfCore = c => c.service ?? svcOfCable(getCable(c.cableId) ?? {})
+
+// V11 guard: would adding one more cable push the duct over the block threshold?
+export function ductFillAfterAdd(duct) {
+  const used = duct.cables.length + (duct.legacyCables ?? 0) + 1
+  return duct.capacityCables ? Math.round((used / duct.capacityCables) * 100) : 0
+}
+
+function validationContext(projectId) {
+  expireReservations()
+  syncShaftDucts()
+  const project = getFtthProject(projectId)
+  const fats = _fats.filter(f => f.projectId === projectId && f.status !== 'Retired')
+  const allFats = _fats.filter(f => f.projectId === projectId)
+  const towers = _towers.filter(t => t.projectId === projectId)
+  return {
+    project, base: `/ftth/projects/${projectId}`, fats, allFats, towers,
+    ports: _fatPorts.filter(p => allFats.some(f => f.id === p.fatId)),
+    splitters: _splitters.filter(s => s.projectId === projectId),
+    frames: _frames.filter(f => f.projectId === projectId),
+    cables: _cables.filter(c => c.projectId === projectId),
+    ducts: _ducts.filter(d => d.projectId === projectId),
+  }
+}
+
+const linkFat = (x, id) => `${x.base}/fats-ports?fat=${id}`
+const linkCable = (x, id) => `${x.base}/network?sub=passive&panel=cables&cable=${id}`
+const linkDuct = x => `${x.base}/network?sub=passive&panel=ducts`
+
+const RULE_FNS = {
+  V1(x) {
+    const issues = []
+    x.fats.forEach(f => {
+      const used = x.ports.filter(p => p.fatId === f.id && isUsed(p)).length
+      if (used > f.portCapacity) issues.push({ severity: 'block', objectType: 'FAT', objectId: f.id, code: f.shortLabel, message: `${used} used ports exceed the ${f.portCapacity}-port capacity.`, link: linkFat(x, f.id) })
+    })
+    return { issues, checked: x.fats.length }
+  },
+  V2(x) {
+    const issues = []
+    const sums = getPonSummaries(x.project.id).filter(s => s.s1)
+    sums.forEach(s => {
+      if (s.overCap || s.used > s.cap) issues.push({ severity: 'block', objectType: 'PON', objectId: s.ponPortId, code: s.label, message: `${s.used} subscribers / theoretical ${s.theoretical} against a cap of ${s.cap}.`, link: `${x.base}/network?sub=olt` })
+    })
+    return { issues, checked: sums.length }
+  },
+  V3(x) {
+    const issues = []
+    x.fats.forEach(f => {
+      const t = traceFat(f.id)
+      if (!t || t.budget.result === 'Pass') return
+      const ov = (x.project.overrides ?? []).find(o => o.ruleId === 'V3' && o.objectId === f.id)
+      const message = t.missing[0] ?? `Loss ${t.totals.totalLossDb.toFixed(1)} dB + ${t.budget.requiredMarginDb} dB margin vs ${t.budget.class} budget ${t.budget.budgetDb} dB (margin ${t.budget.marginDb.toFixed(1)} dB).`
+      issues.push({
+        severity: ov ? 'info' : 'block', objectType: 'FAT', objectId: f.id, code: f.shortLabel,
+        message: ov ? `Overridden by ${ov.by}: ${ov.reason} — ${message}` : message, link: `${x.base}/network?sub=trace&fat=${f.id}`, overridable: !ov, overridden: !!ov,
+      })
+    })
+    return { issues, checked: x.fats.length }
+  },
+  V4(x) {
+    const issues = []
+    const live = x.ports.filter(p => LIVE_PORT_STATES.includes(p.state))
+    const dup = (key, label) => {
+      const by = {}
+      live.forEach(p => { if (p[key]) (by[p[key]] ??= []).push(p) })
+      Object.values(by).filter(l => l.length > 1).forEach(l => {
+        const f = _fats.find(z => z.id === l[0].fatId)
+        issues.push({ severity: 'block', objectType: 'Port', objectId: l[0].id, code: `${f?.shortLabel ?? ''} P${pad2(l[0].portNo)}`, message: `${label} is on ${l.length} ports (${l.map(p => `${_fats.find(z => z.id === p.fatId)?.shortLabel} P${pad2(p.portNo)}`).join(', ')}).`, link: linkFat(x, l[0].fatId) })
+      })
+    }
+    dup('customerId', 'The same customer service')
+    dup('unitId', 'The same unit')
+    return { issues, checked: live.length }
+  },
+  V5(x) {
+    const issues = []
+    const live = x.ports.filter(p => isUsed(p) && p.unitId)
+    live.forEach(p => {
+      const f = _fats.find(z => z.id === p.fatId), u = _units.find(z => z.id === p.unitId)
+      if (!f || !u) return
+      if (u.towerId !== f.towerId && !f.servedFloorIds.includes(u.floorId)) issues.push({ severity: 'block', objectType: 'Port', objectId: p.id, code: `${f.shortLabel} P${pad2(p.portNo)}`, message: `Unit ${u.code} is in another tower and outside the FAT's served range.`, link: linkFat(x, f.id) })
+    })
+    return { issues, checked: live.length }
+  },
+  V6(x) {
+    const issues = []
+    const active = x.fats.filter(f => f.status === 'Active')
+    active.forEach(f => {
+      const riser = _cables.find(c => c.type === 'Riser' && c.tapPoints.some(t => t.fatId === f.id))
+      const tap = riser?.tapPoints.find(t => t.fatId === f.id)
+      const input = tap ? getCore(tap.coreIds[0]) : null
+      if (!input || input.state !== 'Used') { issues.push({ severity: 'warn', objectType: 'FAT', objectId: f.id, code: f.shortLabel, message: 'No Active input core on the riser.', link: linkFat(x, f.id) }); return }
+      if (!getCores(riser.id).some(c => c.state === 'Free')) issues.push({ severity: 'warn', objectType: 'Cable', objectId: riser.id, code: riser.code, message: `${riser.code} has no spare core left for ${f.shortLabel}.`, link: linkCable(x, riser.id) })
+    })
+    return { issues, checked: active.length }
+  },
+  V7(x) {
+    const issues = []
+    const s2Count = {}
+    x.splitters.filter(s => s.level === 'S1').forEach(s1 => s1.outputs.forEach(o => {
+      if (!o.toSplitterId) return
+      s2Count[o.toSplitterId] = (s2Count[o.toSplitterId] ?? 0) + 1
+      const s2 = getSplitter(o.toSplitterId)
+      if (!s2) issues.push({ severity: 'block', objectType: 'Splitter', objectId: s1.id, code: s1.code, message: `Output ${pad2(o.no)} points to a missing S2 splitter.`, link: `${x.base}/network` })
+      else if (s2.parentSplitterId !== s1.id || s2.parentOutput !== o.no) issues.push({ severity: 'block', objectType: 'Splitter', objectId: s1.id, code: s1.code, message: `Output ${pad2(o.no)} and ${s2.code} disagree about their connection.`, link: `${x.base}/network` })
+    }))
+    Object.entries(s2Count).filter(([, n]) => n > 1).forEach(([id, n]) => { const s2 = getSplitter(id); issues.push({ severity: 'block', objectType: 'Splitter', objectId: id, code: s2?.code ?? id, message: `Fed from ${n} S1 outputs.`, link: `${x.base}/network` }) })
+    const patch = {}
+    x.frames.filter(f => f.kind === 'ODF').forEach(f => f.ports.forEach(p => { if (p.patchTo?.kind === 'S1') (patch[`${p.patchTo.refId}:${p.patchTo.output}`] ??= []).push(`${f.code} ${framePortLabel(f, p.no)}`) }))
+    Object.entries(patch).filter(([, l]) => l.length > 1).forEach(([k, l]) => { const s1 = getSplitter(k.split(':')[0]); issues.push({ severity: 'block', objectType: 'Frame', objectId: s1?.id ?? k, code: s1?.code ?? k, message: `S1 output ${k.split(':')[1]} is patched on ${l.length} ODF ports (${l.join(', ')}).`, link: `${x.base}/network?sub=passive&panel=frames` }) })
+    const coreUse = {}
+    x.frames.forEach(f => f.ports.forEach(p => { if (p.coreId) (coreUse[`${f.id}:${p.coreId}`] ??= []).push(`${f.code} ${framePortLabel(f, p.no)}`) }))
+    Object.entries(coreUse).filter(([, l]) => l.length > 1).forEach(([k, l]) => { const c = getCore(k.split(':')[1]); issues.push({ severity: 'block', objectType: 'Core', objectId: c?.id ?? k, code: c ? describeCore(c) : k, message: `Core sits on ${l.length} ports of one frame (${l.join(', ')}).`, link: `${x.base}/network?sub=passive&panel=frames` }) })
+    const taps = {}
+    x.cables.forEach(c => c.tapPoints.forEach(t => t.coreIds.forEach(id => (taps[id] ??= []).push(t.fatId))))
+    Object.entries(taps).filter(([, l]) => new Set(l).size > 1).forEach(([id]) => { const c = getCore(id); const cab = c && getCable(c.cableId); issues.push({ severity: 'block', objectType: 'Cable', objectId: cab?.id ?? id, code: cab?.code ?? id, message: `Core ${c?.no} is tapped by more than one FAT.`, link: cab ? linkCable(x, cab.id) : x.base }) })
+    return { issues, checked: x.splitters.length + x.frames.length + x.cables.length }
+  },
+  V8(x) {
+    const ill = x.cables.filter(c => svcOfCable(c) === 'ILL')
+    if (!ill.length) return { na: 'Not applicable – no ILL paths yet', issues: [] }
+    const issues = []
+    x.ducts.forEach(d => {
+      const svc = new Set(d.cables.map(id => svcOfCable(getCable(id) ?? {})))
+      if (svc.size > 1) issues.push({ severity: 'block', objectType: 'Duct', objectId: d.id, code: d.code, message: 'ILL and broadband cables share this duct.', link: linkDuct(x) })
+      else if (d.use === 'ILL' && svc.has('BB')) issues.push({ severity: 'block', objectType: 'Duct', objectId: d.id, code: d.code, message: 'A broadband cable runs in an ILL duct.', link: linkDuct(x) })
+    })
+    x.cables.forEach(c => { if (getCores(c.id).some(k => svcOfCore(k) !== svcOfCable(c))) issues.push({ severity: 'block', objectType: 'Cable', objectId: c.id, code: c.code, message: 'Cores of different services in one cable.', link: linkCable(x, c.id) }) })
+    x.frames.forEach(f => { if (new Set(f.ports.filter(p => p.coreId).map(p => svcOfCore(getCore(p.coreId) ?? {}))).size > 1) issues.push({ severity: 'block', objectType: 'Frame', objectId: f.id, code: f.code, message: 'ILL and broadband cores share this frame.', link: `${x.base}/network?sub=passive&panel=frames` }) })
+    return { issues, checked: x.cables.length + x.ducts.length + x.frames.length }
+  },
+  V9() { return { na: 'Not applicable – no core-switch paths yet', issues: [] } },
+  V10(x) {
+    const issues = []
+    const dupCheck = (items, type, link) => {
+      const seen = {}
+      items.forEach(i => { (seen[i.code] ??= []).push(i) })
+      Object.entries(seen).filter(([, l]) => l.length > 1).forEach(([code, l]) => issues.push({ severity: 'block', objectType: type, objectId: l[0].id, code, message: `${type} code is used ${l.length} times.`, link: link(l[0]) }))
+    }
+    dupCheck(x.allFats, 'FAT', f => linkFat(x, f.id))
+    dupCheck(x.cables, 'Cable', c => linkCable(x, c.id))
+    dupCheck(x.frames, 'Frame', () => `${x.base}/network?sub=passive&panel=frames`)
+    dupCheck(x.splitters, 'Splitter', () => `${x.base}/network`)
+    dupCheck(x.ducts, 'Duct', () => linkDuct(x))
+    x.towers.forEach(t => { if (!TOWER_CODE_RE.test(t.code ?? '')) issues.push({ severity: 'block', objectType: 'Tower', objectId: t.id, code: t.code ?? '—', message: 'Tower code must be 1–4 letters or digits.', link: `${x.base}/towers-units` }) })
+    x.allFats.forEach(f => {
+      const tower = _towers.find(t => t.id === f.towerId), floor = _floors.find(t => t.id === f.mountFloorId), shaft = _shafts.find(t => t.id === f.shaftId)
+      if (!tower || !floor || !shaft) { issues.push({ severity: 'block', objectType: 'FAT', objectId: f.id, code: f.shortLabel, message: 'Tower, floor or shaft is missing from master data.', link: linkFat(x, f.id) }); return }
+      if (f.source !== 'Import' && fatLabels(x.project, tower, floor, shaft, f.seq).code !== f.code) issues.push({ severity: 'block', objectType: 'FAT', objectId: f.id, code: f.code, message: `Code does not follow ${x.project.code}-<tower>-<floor>-<shaft>-<nn>.`, link: linkFat(x, f.id) })
+    })
+    return { issues, checked: x.allFats.length + x.cables.length + x.frames.length + x.splitters.length + x.ducts.length + x.towers.length }
+  },
+  V11(x) {
+    const issues = []
+    x.ducts.forEach(d => {
+      const { pct, block, warn } = getDuctFill(d)
+      if (block) issues.push({ severity: 'block', objectType: 'Duct', objectId: d.id, code: d.code, message: `${pct}% full — over the ${_settings.ductBlockPct}% limit.`, link: linkDuct(x) })
+      else if (warn) issues.push({ severity: 'warn', objectType: 'Duct', objectId: d.id, code: d.code, message: `${pct}% full — over the ${_settings.ductWarnPct}% warning level.`, link: linkDuct(x) })
+    })
+    return { issues, checked: x.ducts.length }
+  },
+  V12(x) {
+    const issues = []
+    const active = x.fats.filter(f => f.status === 'Active')
+    active.forEach(f => { const miss = fatActiveBlockers(f); if (miss.length) issues.push({ severity: 'block', objectType: 'FAT', objectId: f.id, code: f.shortLabel, message: `Active without: ${miss.join(', ')}.`, link: linkFat(x, f.id) }) })
+    return { issues, checked: active.length }
+  },
+  V13(x) {
+    const issues = []
+    const liveOf = fatIds => fatIds.reduce((n, id) => n + liveCountOfFat(id), 0)
+    x.allFats.filter(f => f.status === 'Retired').forEach(f => { const n = liveCountOfFat(f.id); if (n) issues.push({ severity: 'block', objectType: 'FAT', objectId: f.id, code: f.shortLabel, message: `Retired but still holds ${n} live service(s). Migrate first.`, link: linkFat(x, f.id) }) })
+    x.splitters.filter(s => s.status === 'Retired').forEach(s => { const n = liveOf(fatsBelow(s).map(f => f.id)); if (n) issues.push({ severity: 'block', objectType: 'Splitter', objectId: s.id, code: s.code, message: `Retired but ${n} live service(s) depend on it. Migrate first.`, link: `${x.base}/network` }) })
+    x.cables.filter(c => c.status === 'Retired').forEach(c => { const n = liveOf(fatsDependingOnCable(c).map(f => f.id)); if (n) issues.push({ severity: 'block', objectType: 'Cable', objectId: c.id, code: c.code, message: `Retired but ${n} live service(s) depend on it. Migrate first.`, link: linkCable(x, c.id) }) })
+    return { issues, checked: x.allFats.length + x.splitters.length + x.cables.length }
+  },
+  V14(x) {
+    const now = nowIso()
+    const stale = x.ports.filter(p => p.state === 'Reserved' && p.reservedUntil && p.reservedUntil < now)
+    return {
+      issues: stale.map(p => ({ severity: 'warn', objectType: 'Port', objectId: p.id, code: `${_fats.find(f => f.id === p.fatId)?.shortLabel} P${pad2(p.portNo)}`, message: 'Reservation is past its expiry and has not been released.', link: linkFat(x, p.fatId) })),
+      checked: x.ports.filter(p => p.state === 'Reserved').length,
+    }
+  },
+  V15(x) {
+    const issues = []
+    x.ports.filter(p => isUsed(p)).forEach(p => {
+      const f = _fats.find(z => z.id === p.fatId), u = _units.find(z => z.id === p.unitId)
+      const len = p.dropLengthM ?? u?.estDropLengthM
+      if (len != null && Number(len) > _settings.maxDropLengthM) issues.push({ severity: 'warn', objectType: 'Port', objectId: p.id, code: `${f?.shortLabel} P${pad2(p.portNo)}`, message: `Drop ${len} m is over ${_settings.maxDropLengthM} m — flagged for review; a reason is required to close the work order.`, link: linkFat(x, p.fatId) })
+    })
+    return { issues, checked: x.ports.filter(p => isUsed(p)).length }
+  },
+}
+
+// FATs fed through a splitter (S1 → its S2s, S2 → its own FAT).
+function fatsBelow(s) {
+  if (s.level === 'S2') return _fats.filter(f => f.s2SplitterId === s.id)
+  const s2s = s.outputs.map(o => o.toSplitterId).filter(Boolean)
+  return _fats.filter(f => s2s.includes(f.s2SplitterId))
+}
+function fatsDependingOnCable(c) {
+  if (c.tapPoints?.length) return c.tapPoints.map(t => _fats.find(f => f.id === t.fatId)).filter(Boolean)
+  const s1Ids = new Set(getCores(c.id).map(k => k.carries?.splitterId).filter(Boolean))
+  return [...s1Ids].flatMap(id => { const s = getSplitter(id); return s ? fatsBelow(s) : [] })
+}
+
+// Returns { issues, rules, counts }. issues: [{ ruleId, severity, objectType, objectId, code, message, link }].
+export function validateProject(projectId) {
+  const x = validationContext(projectId)
+  if (!x.project) return { issues: [], rules: [], counts: { block: 0, warn: 0, passed: 0, na: 0 } }
+  const issues = []
+  const rules = VALIDATION_RULES.map(r => {
+    const out = RULE_FNS[r.id](x)
+    const mine = out.issues.map(i => ({ ruleId: r.id, ...i }))
+    issues.push(...mine)
+    const failing = new Set(mine.filter(i => i.severity !== 'info').map(i => i.objectId)).size
+    const status = out.na ? 'na' : mine.some(i => i.severity === 'block') ? 'block' : mine.some(i => i.severity === 'warn') ? 'warn' : 'pass'
+    return { ...r, status, na: out.na ?? null, issues: mine, failCount: failing, passCount: out.na ? 0 : Math.max(0, (out.checked ?? 0) - failing), checked: out.checked ?? 0 }
+  })
+  return {
+    issues, rules,
+    counts: {
+      block: issues.filter(i => i.severity === 'block').length, warn: issues.filter(i => i.severity === 'warn').length,
+      passed: rules.filter(r => r.status === 'pass').length, na: rules.filter(r => r.status === 'na').length,
+    },
+  }
+}
+
+// V3 override by the project head (permission is checked by the caller).
+export function overrideValidation(projectId, ruleId, objectId, reason, by = 'System') {
+  const project = getFtthProject(projectId)
+  if (!project) throw new Error('Project not found.')
+  if (ruleId !== 'V3') throw new Error('Only V3 (power budget) can be overridden.')
+  if (!String(reason ?? '').trim()) throw new Error('A reason is required for an override.')
+  const issue = validateProject(projectId).issues.find(i => i.ruleId === ruleId && i.objectId === objectId && i.severity === 'block')
+  if (!issue) throw new Error('That issue is not blocking (any more).')
+  const entry = { ruleId, objectId, code: issue.code, reason: String(reason).trim(), by, at: nowIso() }
+  patchProject(projectId, p => ({ ...p, overrides: [...(p.overrides ?? []), entry] }))
+  notify()
+  audit({ action: 'Edit', module: 'FTTH', details: `Override ${ruleId} on ${issue.code} in ${project.code}: ${entry.reason} (by ${by})` })
+  return entry
+}
+
+function patchProject(id, fn) { _projects = _projects.map(p => (p.id === id ? { ...fn(p), updatedAt: nowIso() } : p)) }
+
+// ── Retire instead of delete (V13) ───────────────────────────────────────
+
+function migrateHint(n, what) { return `${what} still carries ${n} live service(s) (V13). Migrate first — use Move FAT / Re-assign core — then retire.` }
+
+export function retireFat(fatId, reason, by = 'System') {
+  const fat = getFat(fatId)
+  if (!fat) throw new Error('FAT not found.')
+  if (!String(reason ?? '').trim()) throw new Error('A reason is required to retire a FAT.')
+  const n = liveCountOfFat(fatId)
+  if (n) throw new Error(migrateHint(n, fat.code))
+  const saved = setFatStatus(fatId, 'Retired', by)
+  audit({ action: 'Edit', module: 'FTTH', details: `Retired FAT ${fat.code}: ${String(reason).trim()} by ${by}` })
+  designTouch(fat.projectId, by)
+  return saved
+}
+
+export function retireSplitter(splitterId, reason, by = 'System') {
+  const s = getSplitter(splitterId)
+  if (!s) throw new Error('Splitter not found.')
+  if (!String(reason ?? '').trim()) throw new Error('A reason is required to retire a splitter.')
+  if (s.status === 'Retired') throw new Error(`${s.code} is already retired.`)
+  const n = fatsBelow(s).reduce((t, f) => t + liveCountOfFat(f.id), 0)
+  if (n) throw new Error(migrateHint(n, s.code))
+  _splitters = _splitters.map(x => (x.id === s.id ? { ...x, status: 'Retired', history: [...x.history, { at: nowIso(), by, action: 'Retire', detail: String(reason).trim() }] } : x))
+  notify()
+  audit({ action: 'Edit', module: 'FTTH', details: `Retired splitter ${s.code}: ${String(reason).trim()} by ${by}` })
+  designTouch(s.projectId, by)
+  return getSplitter(s.id)
+}
+
+// A PON link is retired by retiring the S1 splitter hanging off that PON port.
+export function retirePonLink(ponPortId, reason, by = 'System') {
+  const s1s = _splitters.filter(s => s.level === 'S1' && s.inputPonPortId === ponPortId && s.status !== 'Retired')
+  if (!s1s.length) throw new Error('No active S1 link on this PON.')
+  const n = s1s.reduce((t, s) => t + fatsBelow(s).reduce((m, f) => m + liveCountOfFat(f.id), 0), 0)
+  if (n) throw new Error(migrateHint(n, describePonPort(ponPortId)))
+  s1s.forEach(s => retireSplitter(s.id, reason, by))
+}
+
+export function retireCable(cableId, reason, by = 'System') {
+  const c = getCable(cableId)
+  if (!c) throw new Error('Cable not found.')
+  if (!String(reason ?? '').trim()) throw new Error('A reason is required to retire a cable.')
+  if (c.status === 'Retired') throw new Error(`${c.code} is already retired.`)
+  const n = fatsDependingOnCable(c).reduce((t, f) => t + liveCountOfFat(f.id), 0)
+  if (n) throw new Error(migrateHint(n, c.code))
+  setCable({ ...c, status: 'Retired', history: [...c.history, hist(by, 'Retire', String(reason).trim())] })
+  notify()
+  audit({ action: 'Edit', module: 'FTTH', details: `Retired cable ${c.code}: ${String(reason).trim()} by ${by}` })
+  designTouch(c.projectId, by)
+  return getCable(c.id)
+}
+
+// ── Design versions (P2-4) ───────────────────────────────────────────────
+
+export const DESIGN_STATUSES = ['Draft', 'In review', 'Approved', 'Superseded']
+const clone = v => JSON.parse(JSON.stringify(v))
+const flat = (o, pre = '') => Object.entries(o ?? {}).reduce((acc, [k, v]) => (v && typeof v === 'object' ? { ...acc, ...flat(v, `${pre}${k}.`) } : { ...acc, [`${pre}${k}`]: v }), {})
+
+// Design data only (no customers / port states / readings). Items are keyed by code so
+// two snapshots can be compared even when ids are re-issued.
+export function captureDesign(projectId) {
+  const towers = _towers.filter(t => t.projectId === projectId)
+  const tCode = id => _towers.find(t => t.id === id)?.code ?? '?'
+  const fCode = id => _floors.find(f => f.id === id)?.code ?? '?'
+  const fatLbl = id => _fats.find(f => f.id === id)?.shortLabel ?? '?'
+  const fats = _fats.filter(f => f.projectId === projectId)
+  const splitters = _splitters.filter(s => s.projectId === projectId)
+  const cables = _cables.filter(c => c.projectId === projectId)
+  const item = (key, label, data) => ({ key, label, data })
+  const ductCode = id => _ducts.find(d => d.id === id)?.code ?? ''
+  return clone({
+    capturedAt: nowIso(),
+    towers: towers.map(t => item(t.code, `Tower ${t.code}`, { name: t.name, type: t.type, status: t.status })),
+    floors: _floors.filter(f => towers.some(t => t.id === f.towerId)).map(f => item(`${tCode(f.towerId)}/${f.code}`, `Floor ${tCode(f.towerId)}-${f.code}`, {})),
+    shafts: _shafts.filter(s => towers.some(t => t.id === s.towerId)).map(s => item(`${tCode(s.towerId)}/${s.code}`, `Shaft ${tCode(s.towerId)}-${s.code}`, { type: s.type })),
+    units: _units.filter(u => u.projectId === projectId).map(u => item(`${tCode(u.towerId)}/${u.code}`, `Unit ${tCode(u.towerId)}-${u.code}`, { type: u.type, coveredBy: u.coveringFatId ? fatLbl(u.coveringFatId) : '' })),
+    fats: fats.map(f => item(f.shortLabel, `FAT ${f.shortLabel}`, {
+      ratio: f.splitterRatio, ports: f.portCapacity, served: f.servedFloorIds.map(fCode).sort().join(','), fedBy: f.linkedS1Label || '—',
+      geo: f.geo?.lat != null ? `${Number(f.geo.lat).toFixed(5)},${Number(f.geo.lng).toFixed(5)}` : '', retired: f.status === 'Retired',
+    })),
+    splitters: splitters.map(s => item(s.code, `Splitter ${s.code}`, {
+      level: s.level, ratio: s.ratio, status: s.status,
+      ...(s.level === 'S1' ? { pon: describePonPort(s.inputPonPortId), outputs: s.outputs.filter(o => o.toSplitterId).map(o => `${pad2(o.no)}=${fatLbl(_fats.find(f => f.s2SplitterId === o.toSplitterId)?.id)}`).join(' ') } : { parent: s.parentSplitterId ? `${getSplitter(s.parentSplitterId)?.code} out ${pad2(s.parentOutput)}` : '—' }),
+    })),
+    frames: _frames.filter(f => f.projectId === projectId).map(f => item(f.code, `${f.kind} ${f.code}`, { ports: f.ports.length, patched: f.ports.filter(p => p.coreId).length })),
+    cables: cables.map(c => item(c.code, `Cable ${c.code}`, {
+      type: c.type, fibres: c.fiberCount, lengthM: c.lengthM, status: c.status, service: c.service ?? 'BB', duct: ductCode(c.ductId),
+      taps: (c.tapPoints ?? []).map(t => fatLbl(t.fatId)).sort().join(','),
+    })),
+    cores: cables.flatMap(c => getCores(c.id).map(k => item(`${c.code}#${k.no}`, `${c.code} core ${pad2(k.no)}`, {
+      state: k.state, feeds: k.bEnd?.kind === 'FAT' ? fatLbl(k.bEnd.refId) : k.carries ? `${getSplitter(k.carries.splitterId)?.code} out ${pad2(k.carries.output)}` : '',
+    }))),
+    ducts: _ducts.filter(d => d.projectId === projectId).map(d => item(d.code, `Duct ${d.code}`, { sizeMm: d.sizeMm, use: d.use, capacity: d.capacityCables, legacy: d.legacyCables, cables: d.cables.map(ductCableCode).sort().join(',') })),
+    settings: [item('power', 'Power settings', flat(_settings.power))],
+    optics: [...new Set(getProjectPonPorts(projectId).map(p => p.oltId))].map(id => { const o = hierarchyStore.getOLTs().find(z => z.id === id); const op = getOltOptics(id); return item(o?.name ?? id, `OLT ${o?.name ?? id}`, { class: op.opticsClass, txDbm: op.txDbm }) }),
+  })
+}
+const ductCableCode = id => _cables.find(c => c.id === id)?.code ?? '?'
+
+export const DIFF_GROUPS = [
+  ['fats', 'FATs'], ['splitters', 'Splitters'], ['cables', 'Cables'], ['cores', 'Cores'], ['ducts', 'Ducts'], ['frames', 'Frames (ODF / FMS)'],
+  ['settings', 'Power settings'], ['optics', 'OLT optics'], ['units', 'Units'], ['towers', 'Towers'], ['floors', 'Floors'], ['shafts', 'Shafts'],
+]
+const FIELD_LABEL = { lengthM: 'length (m)', fedBy: 'fed by', txDbm: 'Tx dBm', sizeMm: 'size (mm)' }
+
+export function diffSnapshots(a, b) {
+  const out = []
+  DIFF_GROUPS.forEach(([key, title]) => {
+    const A = new Map((a?.[key] ?? []).map(i => [i.key, i])), B = new Map((b?.[key] ?? []).map(i => [i.key, i]))
+    B.forEach((i, k) => { if (!A.has(k)) out.push({ group: title, kind: 'added', label: i.label, text: `${i.label} added` }) })
+    A.forEach((i, k) => { if (!B.has(k)) out.push({ group: title, kind: 'removed', label: i.label, text: `${i.label} removed` }) })
+    B.forEach((n, k) => {
+      const o = A.get(k)
+      if (!o || JSON.stringify(o.data) === JSON.stringify(n.data)) return
+      const fields = Object.keys({ ...o.data, ...n.data }).filter(f => JSON.stringify(o.data[f]) !== JSON.stringify(n.data[f]))
+      let text
+      if (key === 'cores' && fields.includes('state')) text = `${n.label}: ${o.data.state} → ${n.data.state}${n.data.feeds ? ` (${n.data.feeds})` : ''}`
+      else text = `${n.label}: ${fields.map(f => `${FIELD_LABEL[f] ?? f} ${o.data[f] === '' || o.data[f] == null ? '—' : o.data[f]} → ${n.data[f] === '' || n.data[f] == null ? '—' : n.data[f]}`).join('; ')}`
+      out.push({ group: title, kind: 'changed', label: n.label, text })
+    })
+  })
+  return out
+}
+
+const mkVersion = (no, status, by, note = '') => ({ no, status, createdAt: nowIso(), createdBy: by, submittedAt: null, submittedBy: null, approvedAt: null, approvedBy: null, rejectedReason: '', note, snapshot: null, diffFromPrev: [] })
+const frozen = v => v.status === 'Approved' || v.status === 'Superseded'
+
+function setVersions(projectId, fn) { patchProject(projectId, p => ({ ...p, designVersions: fn(p.designVersions ?? []) })) }
+const prevFrozen = (versions, no) => [...versions].filter(v => v.no < no && frozen(v)).sort((a, b) => b.no - a.no)[0] ?? null
+
+// Versions with snapshot + diff resolved (open versions are measured live against the last frozen one).
+export function getDesignVersions(projectId) {
+  const p = getFtthProject(projectId)
+  const list = p?.designVersions ?? []
+  let live = null
+  return [...list].sort((a, b) => b.no - a.no).map(v => {
+    if (frozen(v)) return v
+    live ??= captureDesign(projectId)
+    const prev = prevFrozen(list, v.no)
+    return { ...v, snapshot: live, diffFromPrev: prev ? diffSnapshots(prev.snapshot, live) : [] }
+  })
+}
+export function getDesignStatus(projectId) {
+  const list = getFtthProject(projectId)?.designVersions ?? []
+  const latest = list[list.length - 1] ?? null
+  const approved = [...list].reverse().find(v => v.status === 'Approved') ?? null
+  return { latest, approved, hasApproved: !!approved, unapproved: !!latest && !frozen(latest), versions: list.length }
+}
+export function diffDesignVersions(projectId, noA, noB) {
+  const vs = getDesignVersions(projectId)
+  const a = vs.find(v => v.no === Number(noA)), b = vs.find(v => v.no === Number(noB))
+  if (!a || !b) return []
+  return diffSnapshots(a.snapshot, b.snapshot)
+}
+
+// Toast channel: store → UI (a design edit opened or reset a version).
+const _noticeListeners = new Set()
+export function subscribeDesignNotice(fn) { _noticeListeners.add(fn); return () => _noticeListeners.delete(fn) }
+const emitNotice = (projectId, text) => _noticeListeners.forEach(fn => fn({ projectId, text, at: Date.now() }))
+
+// Called after every successful design edit (FAT, splitter, cable, ratio, relink, core…).
+function touchDesign(projectId, by = 'System') {
+  const project = getFtthProject(projectId)
+  const list = project?.designVersions
+  if (!list?.length) return
+  const last = list[list.length - 1]
+  if (last.status === 'Approved') {
+    const no = last.no + 1
+    setVersions(projectId, vs => [...vs, mkVersion(no, 'Draft', by, 'Opened automatically by a design change')])
+    notify()
+    audit({ action: 'Create', module: 'FTTH', details: `Design v${no} (Draft) opened in ${project.code} by ${by}` })
+    emitNotice(projectId, `Change opened design v${no} (Draft)`)
+  } else if (last.status === 'In review') {
+    setVersions(projectId, vs => vs.map(v => (v.no === last.no ? { ...v, status: 'Draft', submittedAt: null, submittedBy: null, rejectedReason: 'Design changed during review' } : v)))
+    notify()
+    emitNotice(projectId, `Design v${last.no} returned to Draft — it changed during review`)
+  }
+}
+
+export function submitDesignVersion(projectId, by = 'System', note = '') {
+  const project = getFtthProject(projectId)
+  const last = project?.designVersions?.[project.designVersions.length - 1]
+  if (!last) throw new Error('This project has no design version.')
+  if (last.status !== 'Draft') throw new Error(`Design v${last.no} is ${last.status}; only a Draft can be submitted.`)
+  const blocks = validateProject(projectId).issues.filter(i => i.severity === 'block')
+  if (blocks.length) throw new Error(`${blocks.length} blocking validation issue(s) must be fixed or overridden first (${[...new Set(blocks.map(b => b.ruleId))].join(', ')}).`)
+  setVersions(projectId, vs => vs.map(v => (v.no === last.no ? { ...v, status: 'In review', submittedAt: nowIso(), submittedBy: by, rejectedReason: '', note: note.trim() || v.note } : v)))
+  notify()
+  audit({ action: 'Edit', module: 'FTTH', details: `Design v${last.no} of ${project.code} submitted for review by ${by}` })
+}
+
+export function approveDesignVersion(projectId, by = 'System', note = '') {
+  const project = getFtthProject(projectId)
+  const list = project?.designVersions ?? []
+  const last = list[list.length - 1]
+  if (!last || last.status !== 'In review') throw new Error('Only a version that is In review can be approved.')
+  const blocks = validateProject(projectId).issues.filter(i => i.severity === 'block')
+  if (blocks.length) throw new Error(`${blocks.length} blocking validation issue(s) remain.`)
+  const snap = captureDesign(projectId)
+  const prev = prevFrozen(list, last.no)
+  const diff = prev ? diffSnapshots(prev.snapshot, snap) : []
+  const at = nowIso()
+  setVersions(projectId, vs => vs.map(v => {
+    if (v.no === last.no) return { ...v, status: 'Approved', approvedAt: at, approvedBy: by, snapshot: snap, diffFromPrev: diff, note: note.trim() || v.note }
+    if (v.status === 'Approved') return { ...v, status: 'Superseded' }
+    return v
+  }))
+  notify()
+  audit({ action: 'Edit', module: 'FTTH', details: `Design v${last.no} of ${project.code} approved and frozen by ${by}` })
+}
+
+export function rejectDesignVersion(projectId, reason, by = 'System') {
+  const project = getFtthProject(projectId)
+  const last = project?.designVersions?.[project.designVersions.length - 1]
+  if (!last || last.status !== 'In review') throw new Error('Only a version that is In review can be rejected.')
+  if (!String(reason ?? '').trim()) throw new Error('A reason is required to reject a design.')
+  setVersions(projectId, vs => vs.map(v => (v.no === last.no ? { ...v, status: 'Draft', rejectedReason: String(reason).trim(), rejectedBy: by, submittedAt: null } : v)))
+  notify()
+  audit({ action: 'Edit', module: 'FTTH', details: `Design v${last.no} of ${project.code} rejected (${String(reason).trim()}) by ${by}` })
+}
+
+// Stage gate used by setLifecycleStage (forward moves only).
+function checkStageGate(project, stage) {
+  const list = project.designVersions
+  if (!list?.length) return
+  const from = LIFECYCLE_STAGES.indexOf(project.lifecycleStage), to = LIFECYCLE_STAGES.indexOf(stage)
+  const iApproval = LIFECYCLE_STAGES.indexOf('Approval'), iBuild = LIFECYCLE_STAGES.indexOf('Build')
+  if (to <= from) return
+  if (from < iBuild && to >= iBuild && !list.some(v => v.status === 'Approved')) throw new Error('A design version must be Approved before the project can move to Build.')
+  if (from < iApproval && to >= iApproval && !list.some(v => v.status === 'Approved' || v.status === 'In review')) throw new Error('Submit a design version for review before moving to Approval.')
+}
+
+function seedDesignVersions() {
+  const by = 'System'
+  _projects = _projects.map(p => (p.designVersions ? p : { ...p, designVersions: [mkVersion(1, 'Draft', by, 'Initial design')], overrides: p.overrides ?? [] }))
+  const m1 = _projects.find(p => p.code === 'MUM0001')
+  if (!m1) return
+  const at = new Date(Date.now() - 20 * 864e5).toISOString()
+  const v1 = { ...mkVersion(1, 'Approved', by, 'As-built baseline'), createdAt: at, submittedAt: at, submittedBy: by, approvedAt: at, approvedBy: 'Project Head', snapshot: captureDesign(m1.id) }
+  // Open v2 Draft: a spare riser core re-lit and one riser re-measured.
+  const spare = _cables.find(c => c.code === 'RSR-A-S1-01')
+  const k = spare && getCores(spare.id).find(c => c.state === 'Dark')
+  if (k) setCore({ ...k, state: 'Free' })
+  _cables = _cables.map(c => (c.code === 'RSR-H1-S2-01' ? { ...c, lengthM: 45 } : c))
+  patchProject(m1.id, p => ({ ...p, overrides: p.overrides ?? [], designVersions: [v1, mkVersion(2, 'Draft', by, 'Riser re-measured; spare core re-lit')] }))
 }
 
 // ── Excel import (F7) ────────────────────────────────────────────────────
@@ -3430,6 +3971,7 @@ function initSeed() {
   seedPassivePlant()
   seedFtthLeads()
   seedImportData()
+  seedDesignVersions()
 }
 
 initSeed()

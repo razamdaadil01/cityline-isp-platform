@@ -19,6 +19,9 @@ import FtthFatsTab from './FtthFatsTab'
 import FtthTowerGridTab from './FtthTowerGridTab'
 import FtthNetworkTab from './FtthNetworkTab'
 import FtthPowerSettingsCard from './FtthPowerSettingsCard'
+import FtthValidationTab from './FtthValidationTab'
+import FtthHistoryTab from './FtthHistoryTab'
+import { DesignCard, ValidationCard, DesignToast, DesignGate } from './FtthDesignUi'
 import { buildGridModel } from './towerGridModel'
 import { STAGE_BADGE, SERVICES_BADGE, formatDate, formatDateTime } from './ftthShared'
 
@@ -28,6 +31,7 @@ const TABS = [
   { label: 'Towers & Units',  slug: 'towers-units' },
   { label: 'FATs & Ports',    slug: 'fats-ports' },
   { label: 'Network',         slug: 'network' },
+  { label: 'Validation',      slug: 'validation' },
   { label: 'Documents',       slug: 'documents' },
   { label: 'History',         slug: 'history' },
 ]
@@ -131,6 +135,7 @@ export default function FtthProjectDetail() {
 
   const [stageModalOpen, setStageModalOpen] = useState(false)
   const [stageNote, setStageNote] = useState('')
+  const [stageError, setStageError] = useState('')
 
   const project = getFtthProject(id)
   const activeSlug = TABS.some(t => t.slug === tab) ? tab : 'overview'
@@ -155,7 +160,10 @@ export default function FtthProjectDetail() {
   const hSite = project.hierarchySiteId ? hierarchyStore.getSites().find(s => s.id === project.hierarchySiteId) : null
 
   function confirmStageMove() {
-    setLifecycleStage(project.id, nextStage, { by: getCurrentUser()?.name ?? 'System', note: stageNote })
+    try {
+      setLifecycleStage(project.id, nextStage, { by: getCurrentUser()?.name ?? 'System', note: stageNote })
+    } catch (e) { setStageError(e.message); return }
+    setStageError('')
     setStageModalOpen(false)
     setStageNote('')
   }
@@ -302,6 +310,8 @@ export default function FtthProjectDetail() {
                   <div className="px-5 py-2.5"><Link to={`/ftth/projects/${project.id}/network?sub=passive`} className="text-xs text-brand-blue hover:underline">Open Passive plant →</Link></div>
                 </div>
               </div>
+              <DesignCard project={project} />
+              <ValidationCard project={project} />
               <div>
                 <h3 className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">Power budget</h3>
                 <div className="rounded-lg border border-surface-border divide-y divide-surface-border">
@@ -357,10 +367,12 @@ export default function FtthProjectDetail() {
         )}
         {activeSlug === 'tower-grid' && <FtthTowerGridTab project={project} />}
         {activeSlug === 'towers-units' && <FtthTowersTab project={project} />}
-        {activeSlug === 'fats-ports' && <FtthFatsTab project={project} />}
-        {activeSlug === 'network' && <FtthNetworkTab project={project} />}
+        {activeSlug === 'fats-ports' && <DesignGate project={project}><FtthFatsTab project={project} /></DesignGate>}
+        {activeSlug === 'network' && <DesignGate project={project}><FtthNetworkTab project={project} /></DesignGate>}
+        {activeSlug === 'validation' && <FtthValidationTab project={project} />}
         {activeSlug === 'documents' && <ComingNext title="Project documents" />}
-        {activeSlug === 'history' && <ComingNext title="Change history" />}
+        {activeSlug === 'history' && <FtthHistoryTab project={project} />}
+        <DesignToast projectId={project.id} />
       </div>
 
       <Modal
@@ -379,6 +391,7 @@ export default function FtthProjectDetail() {
           <p className="text-sm text-gray-600">
             <span className="font-medium">{project.lifecycleStage}</span> → <span className="font-medium">{nextStage}</span>
           </p>
+          {stageError && <p className="text-sm text-red-600">{stageError}</p>}
           <FormField label="Note (optional)">
             <Textarea rows={3} value={stageNote} onChange={e => setStageNote(e.target.value)} placeholder="e.g. Design approved by society committee" />
           </FormField>

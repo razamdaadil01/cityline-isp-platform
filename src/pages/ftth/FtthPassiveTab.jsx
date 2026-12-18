@@ -8,7 +8,7 @@ import { FormField, Input, Select, Textarea } from '../../components/ui/FormInpu
 import {
   subscribeFtth, getFrames, getFrame, getCables, getCable, getCores, getCore, getDucts, getDuctFill, getCableStats, framePortLabel,
   describeCore, describeCoreEnd, describeCarries, getPortFatTrace, getFatFiberFeed, getPassiveIssues, getSplitters, getFats, getTower, getTowers, getShafts, getFloor,
-  patchCoreToPort, markCoreFaulty, reassignCore, saveCable, addCableToDuct, describePonPort,
+  retireCable, patchCoreToPort, markCoreFaulty, reassignCore, saveCable, addCableToDuct, describePonPort,
   CABLE_FIBER_COUNTS, CABLE_STATUSES,
 } from '../../data/ftthStore'
 import { getCurrentUser } from '../../data/sessionStore'
@@ -311,7 +311,15 @@ function CablesPanel({ project, canDesign }) {
                     <td className="px-4 py-2.5 text-gray-600">{c.lengthM != null ? `${c.lengthM} m` : '—'}</td>
                     <td className="px-4 py-2.5 text-xs text-gray-700">{st.used} / {st.free} / <span className={st.faulty ? 'text-red-600 font-semibold' : ''}>{st.faulty}</span> / {st.dark}</td>
                     <td className="px-4 py-2.5"><span className={`text-xs font-medium ${st.warn ? 'text-amber-600' : 'text-gray-600'}`}>{st.pct}%{st.warn ? ' ⚠' : ''}</span></td>
-                    <td className="px-4 py-2.5"><Badge variant={c.status === 'Tested' ? 'green' : c.status === 'Planned' ? 'gray' : 'blue'} size="sm">{c.status}</Badge></td>
+                    <td className="px-4 py-2.5">
+                      <Badge variant={c.status === 'Tested' ? 'green' : c.status === 'Planned' ? 'gray' : c.status === 'Retired' ? 'slate' : 'blue'} size="sm">{c.status}</Badge>
+                      {canDesign && c.status !== 'Retired' && <button className="ml-2 text-xs text-gray-500 hover:underline" onClick={e => {
+                        e.stopPropagation()
+                        const reason = window.prompt(`Retire cable ${c.code}? Enter a reason:`)
+                        if (reason == null) return
+                        try { retireCable(c.id, reason, by()) } catch (err) { window.alert(err.message) }
+                      }}>Retire</button>}
+                    </td>
                   </tr>
                   {isOpen && (
                     <tr><td colSpan={9} className="bg-gray-50/50 px-6 py-3">
