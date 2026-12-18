@@ -7,7 +7,7 @@ import Modal from '../../components/ui/Modal'
 import { FormField, Textarea } from '../../components/ui/FormInputs'
 import {
   getFtthProject, subscribeFtth, setLifecycleStage, getCityName, LIFECYCLE_STAGES,
-  getProjectCapacity, getProjectFatSummary, getDataQuality, getPonSummaries,
+  getProjectCapacity, getProjectFatSummary, getDataQuality, getPonSummaries, getPassiveSummary,
 } from '../../data/ftthStore'
 import { getSiteProject } from '../../data/projectStore'
 import { getPOP } from '../../data/popStore'
@@ -161,6 +161,7 @@ export default function FtthProjectDetail() {
   const capacity = getProjectCapacity(project.id)
   const fatSum = getProjectFatSummary(project.id)
   const quality = getDataQuality(project.id)
+  const passive = getPassiveSummary(project.id)
   const busiestPons = getPonSummaries(project.id).filter(p => p.s1).sort((a, b) => b.pct - a.pct).slice(0, 3)
   const gridModel = buildGridModel(project.id)
   const area = project.areaRef ?? {}
@@ -281,11 +282,21 @@ export default function FtthProjectDetail() {
                   {busiestPons.length === 0 && <p className="px-5 py-3 text-sm text-gray-400">No S1 splitter is attached to a PON yet.</p>}
                   {busiestPons.map(p => (
                     <div key={p.ponPortId} className="px-5 py-2.5">
-                      <div className="flex justify-between text-sm text-gray-800"><span>{p.label}</span><span className="text-xs text-gray-500">{p.used}/{p.cap} used ({p.pct}%)</span></div>
+                      <div className="flex justify-between text-sm text-gray-800"><span>{p.label}</span><span className="text-xs text-gray-500">{p.used}/{p.effective} used ({p.pct}%)</span></div>
                       <div className="h-1.5 bg-gray-100 rounded-full mt-1.5 overflow-hidden"><div className={`h-full ${p.pct >= 80 ? 'bg-amber-500' : 'bg-brand-blue'}`} style={{ width: `${Math.min(100, p.pct)}%` }} /></div>
                     </div>
                   ))}
                   <div className="px-5 py-2.5"><Link to={`/ftth/projects/${project.id}/network`} className="text-xs text-brand-blue hover:underline">Open Network →</Link></div>
+                </div>
+              </div>
+              <div>
+                <h3 className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">Passive plant</h3>
+                <div className="rounded-lg border border-surface-border divide-y divide-surface-border">
+                  <InfoRow label="Frames (ODF / FMS)">{passive.frames}</InfoRow>
+                  <InfoRow label="Cables">{passive.cables}</InfoRow>
+                  <InfoRow label="Cores used / total">{passive.used} / {passive.cores} ({passive.usedPct}%)</InfoRow>
+                  <InfoRow label="Faulty cores"><span className={passive.faulty ? 'text-red-600 font-medium' : ''}>{passive.faulty}</span></InfoRow>
+                  <div className="px-5 py-2.5"><Link to={`/ftth/projects/${project.id}/network?sub=passive`} className="text-xs text-brand-blue hover:underline">Open Passive plant →</Link></div>
                 </div>
               </div>
               <div>

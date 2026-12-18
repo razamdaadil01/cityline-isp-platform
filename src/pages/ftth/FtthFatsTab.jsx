@@ -8,7 +8,7 @@ import { FormField, Input, Select, Textarea } from '../../components/ui/FormInpu
 import {
   subscribeFtth, getFtthSettings, getTowers, getTower, getFloors, getFloor, getShafts, getUnits, getUnit,
   getFats, getFat, getFatPorts, getFatPort, getFatUsage, getProjectFatSummary, getProjectPonPorts, describePonPort,
-  previewFatCode, saveFat, deleteFat, setFatStatus, relinkFatPon, addPowerReading, setFatLabelVerified, getFreeS1Outputs, getFatFeed, fatActiveBlockers, markVerified, isUnverified,
+  previewFatCode, saveFat, deleteFat, setFatStatus, relinkFatPon, addPowerReading, setFatLabelVerified, getFreeS1Outputs, getFatFeed, getFatFiberFeed, fatActiveBlockers, markVerified, isUnverified,
   reservePort, activatePort, suspendPort, resumePort, vacatePort, freePort, markPortFaulty, swapPort, isDropOverLimit,
   FAT_RATIOS, FAT_STAGES, FAT_PHYSICAL_PORTS, FAT_STATUSES, WAVELENGTHS_NM, USED_PORT_STATES,
 } from '../../data/ftthStore'
@@ -547,6 +547,22 @@ export function FatDrawer({ fatId, canManage, onClose, onEdit, onDeleted }) {
               ))}
             </ul>
           )}
+        </Section>
+
+        <Section title="Fiber feed">
+          {(() => {
+            const ff = getFatFiberFeed(fat.id)
+            if (!ff || !ff.parts.length) return <p className="text-sm text-amber-700">No incoming core — add a riser tap in Network → Passive plant.</p>
+            return (
+              <p className={`text-sm ${ff.faulty ? 'text-red-600' : 'text-gray-700'}`}>
+                {ff.parts.map((p, i) => (
+                  <span key={i}>{i > 0 && ' ← '}<Link to={p.link} className="text-brand-blue hover:underline">{p.label}</Link></span>
+                ))}
+                {!ff.complete && <span className="block text-xs text-amber-700 mt-0.5">Chain is incomplete.</span>}
+                {ff.faulty && <span className="block text-xs mt-0.5">A core on this path is faulty.</span>}
+              </p>
+            )
+          })()}
         </Section>
 
         <Section title="Site details">

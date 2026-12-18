@@ -13,7 +13,7 @@ import { changeCustomerPort, moveCustomerToFat, reportCustomerFault } from '../.
 import { getCurrentUser } from '../../data/sessionStore'
 import { useMicroPermission } from '../../data/rolesStore'
 
-const ICON = { premises: Home, drop: Cable, fat: Box, shaft: Layers, pon: Split, olt: Server, site: MapPin }
+const ICON = { premises: Home, drop: Cable, fat: Box, riser: Cable, feeder: Cable, fms: Layers, odf: Layers, shaft: Layers, pon: Split, olt: Server, site: MapPin }
 const TONE = {
   ok: { ring: 'bg-emerald-50 text-emerald-600 border-emerald-200', chip: 'green', label: 'Healthy' },
   warn: { ring: 'bg-amber-50 text-amber-600 border-amber-300', chip: 'yellow', label: 'Warning' },
