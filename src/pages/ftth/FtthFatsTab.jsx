@@ -15,7 +15,7 @@ import {
 import { CUSTOMERS } from '../../data/customersData'
 import { getCurrentUser } from '../../data/sessionStore'
 import { useMicroPermission } from '../../data/rolesStore'
-import { formatDateTime } from './ftthShared'
+import { formatDateTime, fmtDbm } from './ftthShared'
 
 const FAT_BADGE = { Planned: 'gray', Installed: 'blue', Active: 'green', Faulty: 'red', Retired: 'slate' }
 const PORT_TILE = {
@@ -509,7 +509,7 @@ export function FatDrawer({ fatId, canManage, onClose, onEdit, onDeleted }) {
           {fat.powerReadings.length === 0 ? <p className="text-xs text-gray-400">No readings yet.</p> : (
             <ul className="space-y-1">
               {[...fat.powerReadings].reverse().map((r, i) => (
-                <li key={i} className="text-xs text-gray-600"><span className="font-semibold text-gray-800">{r.dbm} dBm</span> @ {r.wavelengthNm} nm · {r.meter || 'meter n/a'} · {r.engineer} · {formatDateTime(r.at)}</li>
+                <li key={i} className="text-xs text-gray-600"><span className="font-semibold text-gray-800">{fmtDbm(r.dbm)}</span> @ {r.wavelengthNm} nm · {r.meter || 'meter n/a'} · {r.engineer} · {formatDateTime(r.at)}</li>
               ))}
             </ul>
           )}

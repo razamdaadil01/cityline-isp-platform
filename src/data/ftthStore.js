@@ -21,6 +21,7 @@
 import { logAudit } from './auditLogStore'
 import hierarchyStore from './hierarchyStore'
 import { CUSTOMERS } from './customersData'
+import { getLeads, saveLead } from './leadsStore'
 
 // ── Master data ──────────────────────────────────────────────────────────
 
@@ -999,7 +1000,7 @@ export function addPowerReading(fatId, { dbm, wavelengthNm, meter, engineer }, b
   const v = Number(dbm)
   if (dbm === '' || dbm == null || Number.isNaN(v) || v > 5 || v < -40) throw new Error('Enter a power reading in dBm (e.g. -17.5).')
   if (!WAVELENGTHS_NM.includes(Number(wavelengthNm))) throw new Error('Wavelength must be 1310, 1490 or 1550 nm.')
-  const reading = { dbm: v, wavelengthNm: Number(wavelengthNm), meter: (meter ?? '').trim(), engineer: (engineer ?? '').trim() || by, at: nowIso() }
+  const reading = { dbm: Math.round(v * 10) / 10, wavelengthNm: Number(wavelengthNm), meter: (meter ?? '').trim(), engineer: (engineer ?? '').trim() || by, at: nowIso() }
   const saved = { ...fat, powerReadings: [...fat.powerReadings, reading], updatedAt: reading.at }
   _fats = _fats.map(f => f.id === fat.id ? saved : f)
   notify()
@@ -1208,7 +1209,7 @@ function seedFats() {
     const n = i + 1
     seedFat(project, A, 'S1', fc, {
       ponPortId: pon(n <= 8 ? 1 : 2), s1Label: `SPL1-A-0${n <= 8 ? 1 : 2} out ${pad2(n)}`,
-      status: 'Active', photo: true, verified: n !== 4, dbm: n === 7 ? -19.4 : -15.2 - (n % 3) * 0.6,
+      status: 'Active', photo: true, verified: n !== 4, dbm: n === 7 ? -19.4 : Math.round((-15.2 - (n % 3) * 0.6) * 10) / 10,
     })
   })
   // Tower H1 — Installed, no power reading yet (can't go Active: V12).
@@ -1221,10 +1222,10 @@ function seedFats() {
   })
 
   // Push Tower A floor 05 to ~85% used: extra Connected flats on that floor.
-  const aFloor05 = getFloors(A.id).find(f => f.code === '05')
+  const aFloor05 = getFloors(A.id).find(f => f.code === '09')
   const f05 = getUnits({ floorId: aFloor05.id }).sort((a, b) => a.code.localeCompare(b.code))
   let connected05 = f05.filter(u => u.status === 'Connected').length
-  f05.forEach(u => { if (connected05 < 14 && u.status === 'Passed') { setUnitStatus(u.id, 'Connected'); connected05 += 1 } })
+  f05.forEach(u => { if (connected05 < 13 && u.status === 'Passed') { setUnitStatus(u.id, 'Connected'); connected05 += 1 } })
 
   const customers = CUSTOMERS.filter(c => c.status === 'active' && /FTTH/i.test(c.plan ?? '')).slice(0, 20)
   let custIdx = 0
@@ -1284,6 +1285,117 @@ function seedFats() {
   })
 }
 
+// ── Unit feasibility (F5) ────────────────────────────────────────────────
+
+const roundDbm = v => Math.round(Number(v) * 10) / 10
+
+// PON load = used ports on every FAT linked to the same PON port (for now).
+function ponLoad(ponPortId) {
+  if (!ponPortId) return null
+  const cap = _settings.ponCapGpon
+  const used = _fats.filter(f => f.linkedPonPortId === ponPortId)
+    .reduce((s, f) => s + _fatPorts.filter(p => p.fatId === f.id && isUsed(p)).length, 0)
+  return { label: describePonPort(ponPortId), used, cap, pct: cap ? Math.round((used / cap) * 100) : 0 }
+}
+
+export function fatDisplayCard(fat) {
+  if (!fat) return null
+  const u = getFatUsage(fat.id)
+  return {
+    id: fat.id, code: fat.code, shortLabel: fat.shortLabel, status: fat.status, splitterRatio: fat.splitterRatio,
+    ponLabel: describePonPort(fat.linkedPonPortId), s1Label: fat.linkedS1Label, used: u.used, capacity: u.capacity,
+  }
+}
+
+export function checkUnitFeasibility(unitId, service = 'BB') {
+  expireReservations()
+  const unit = getUnit(unitId)
+  const base = { unit, tower: null, floor: null, project: null, fat: null, freePorts: 0, suggestedPortId: null, fatUsagePct: 0, estDropLengthM: null, pon: null }
+  if (!unit) return { ...base, result: 'Not feasible', reasons: ['Unit not found.'] }
+  const tower = getTower(unit.towerId)
+  const floor = getFloor(unit.floorId)
+  const project = getFtthProject(unit.projectId)
+  const blocking = []
+  const warnings = []
+  const warnPct = _settings.fatWarnPct
+
+  if (project && LIFECYCLE_STAGES.indexOf(project.lifecycleStage) < LIFECYCLE_STAGES.indexOf('RFS')) blocking.push('Project not Ready For Service yet.')
+  if (unit.status === 'Connected') blocking.push(`Unit ${unit.code} is already Connected.`)
+
+  const fatRow = unit.coveringFatId ? getFat(unit.coveringFatId) : null
+  let usage = null, freePorts = 0, suggestedPortId = null, pon = null
+  if (!fatRow) {
+    blocking.push(`No FAT covers floor ${floor?.code ?? '?'} of Tower ${tower?.code ?? '?'}.`)
+  } else {
+    usage = getFatUsage(fatRow.id)
+    const ports = _fatPorts.filter(p => p.fatId === fatRow.id).sort((a, b) => a.portNo - b.portNo)
+    const free = ports.filter(p => p.state === 'Free')
+    freePorts = free.length
+    // A Vacant port already holding this unit's drop can be reused.
+    const reuse = unit.status === 'Disconnected' ? ports.find(p => p.state === 'Vacant' && p.unitId === unit.id) : null
+    suggestedPortId = reuse ? reuse.id : (free[0]?.id ?? null)
+    if (fatRow.status !== 'Installed' && fatRow.status !== 'Active') blocking.push(`FAT ${fatRow.shortLabel} is ${fatRow.status}.`)
+    if (!reuse && freePorts === 0) blocking.push(`FAT ${fatRow.shortLabel} has no free ports.`)
+    if (reuse) warnings.push(`Existing drop can be reused, port P${pad2(reuse.portNo)}.`)
+    if (usage.pct >= warnPct) warnings.push(`FAT ${fatRow.shortLabel} is ${usage.pct}% used.`)
+    if (fatRow.powerReadings.length === 0) warnings.push(`FAT ${fatRow.shortLabel} has no power reading.`)
+    pon = ponLoad(fatRow.linkedPonPortId)
+    if (pon) {
+      if (pon.used >= pon.cap) blocking.push(`${pon.label} is at its cap (${pon.used}/${pon.cap}).`)
+      else if (pon.pct >= warnPct) warnings.push(`${pon.label} is ${pon.pct}% of its cap (${pon.used}/${pon.cap}).`)
+    }
+  }
+  if (unit.estDropLengthM != null && unit.estDropLengthM > _settings.maxDropLengthM) warnings.push(`Estimated drop ${unit.estDropLengthM} m is over ${_settings.maxDropLengthM} m.`)
+
+  if (service === 'ILL') {
+    const hasIll = tower && getShafts(tower.id).some(s => s.ducts.some(d => d.use === 'ILL'))
+    if (!hasIll) blocking.push(`No ILL duct in tower ${tower?.code ?? ''}.`.trim())
+    else warnings.push('ILL path needs planner (Phase 2).')
+  }
+
+  const result = blocking.length ? 'Not feasible' : warnings.length ? 'Feasible with warning' : 'Feasible'
+  const reasons = blocking.length ? [...blocking, ...warnings] : warnings
+  return {
+    ...base, result, reasons, unit, tower, floor, project,
+    fat: fatDisplayCard(fatRow), freePorts, suggestedPortId, fatUsagePct: usage?.pct ?? 0,
+    estDropLengthM: unit.estDropLengthM ?? null, pon,
+  }
+}
+
+// Cascading pickers for the lead / customer forms (master data only).
+export function getFeasibleProjects() {
+  return _projects.filter(p => LIFECYCLE_STAGES.indexOf(p.lifecycleStage) >= LIFECYCLE_STAGES.indexOf('RFS') && p.lifecycleStage !== 'Decommission')
+}
+
+// ── Lead seed (feasible + not-feasible example) ──────────────────────────
+
+function seedFtthLeads() {
+  const project = _projects.find(p => p.code === 'MUM0001')
+  if (!project || getLeads().some(l => l.id === 'LD-401')) return
+  const unitBy = (tower, code) => {
+    const t = _towers.find(x => x.projectId === project.id && x.code === tower)
+    return _units.find(u => u.towerId === t.id && u.code === code)
+  }
+  const mk = (id, name, phone, tower, unit) => {
+    const u = unitBy(tower, unit)
+    const fe = checkUnitFeasibility(u.id, 'BB')
+    if (u.status === 'Passed') setUnitStatus(u.id, 'Lead')
+    saveLead({
+      id, pipeline: 'B2C', name, phone, email: '', area: 'Andheri East', source: 'Walk-in', stage: 'New Inquiry', plan: '100 Mbps Home',
+      assigned: 'Arjun Kumar', salesExecutive: 'Arjun Kumar', assignedInitials: 'AK', assignedColor: 'bg-brand-blue', daysInStage: 1,
+      lastActivity: 'Lead filed', followUp: '', priority: 'medium', ekycStatus: null, hwAssigned: null, createdAt: daysFromNow(-2),
+      address: `${unit}, ${project.name}`, city: 'Mumbai', pincode: '400059', state: 'Maharashtra', district: 'Mumbai Suburban',
+      locality: 'Andheri East', subLocality: project.name, siteType: 'FTTH', branchCode: 'CNPL-MUM-01', alternateMobile: '', createdBy: 'Arjun Kumar',
+      ftth: {
+        projectId: project.id, towerId: u.towerId, floorId: u.floorId, unitId: u.id,
+        feasibility: { result: fe.result, reasons: fe.reasons, checkedAt: nowIso() }, reservedPortId: null, reservedUntil: null,
+      },
+    })
+  }
+  mk('LD-401', 'Neha Kulkarni', '9820011001', 'A', 'A-0507')
+  mk('LD-402', 'Imran Shaikh', '9820011002', 'H1', 'H1-GF02')
+}
+
 // ── Seed ─────────────────────────────────────────────────────────────────
 // Seed rows bypass issueProjectCode/validation on purpose: codes are fixed
 // literals, and the per-city counters are bumped past them afterwards so a
@@ -1338,15 +1450,17 @@ function initSeed() {
       developer: 'Skyline Developers', address: 'Andheri Heights, Marol, Andheri East, Mumbai',
       areaRef: { state: 'Maharashtra', district: 'Mumbai Suburban', area: 'Mumbai', locality: 'Andheri East' },
       geo: { lat: 19.1136, lng: 72.8697 }, totalHP: 320, services: 'Both',
-      lifecycleStage: 'Build', rfsDate: daysFromNow(75),
+      lifecycleStage: 'RFS', rfsDate: daysFromNow(-5),
       hierarchySiteId: andheriSiteId,
-      notes: 'Four-tower residential complex. Backbone laid; tower risers in progress.',
+      notes: 'Residential complex. Network built and tested; ready for service.',
       stageHistory: [
         { stage: 'Lead / Agreement', at: new Date(Date.now() - 150 * 864e5).toISOString(), note: 'Society agreement signed' },
         { stage: 'Survey',           at: new Date(Date.now() - 120 * 864e5).toISOString(), note: '' },
         { stage: 'Design',           at: new Date(Date.now() - 90 * 864e5).toISOString(),  note: '' },
         { stage: 'Approval',         at: new Date(Date.now() - 60 * 864e5).toISOString(),  note: 'Design approved' },
         { stage: 'Build',            at: new Date(Date.now() - 30 * 864e5).toISOString(),  note: 'Civil work started' },
+        { stage: 'QC / As-built',    at: new Date(Date.now() - 12 * 864e5).toISOString(),  note: 'Build complete' },
+        { stage: 'RFS',              at: new Date(Date.now() - 5 * 864e5).toISOString(),   note: 'Ready for service' },
       ],
     }),
     seedProject({
@@ -1371,6 +1485,7 @@ function initSeed() {
 
   seedLocationTree()
   seedFats()
+  seedFtthLeads()
 }
 
 initSeed()

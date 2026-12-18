@@ -12,6 +12,10 @@ import { logAudit } from '../data/auditLogStore'
 import { dispatchNotification } from '../utils/notificationDispatch'
 import { computeExpiry } from '../utils/customerUtils'
 import hierarchyStore from '../data/hierarchyStore'
+import FtthUnitPicker from '../components/ftth/FtthUnitPicker'
+import { checkUnitFeasibility } from '../data/ftthStore'
+import { activateForCustomer } from '../utils/ftthFlow'
+import { getCurrentUser } from '../data/sessionStore'
 import { getStores } from '../data/storeStore'
 import { getActivePartners } from '../data/partners'
 
@@ -147,6 +151,9 @@ export default function AddCustomer() {
 
   const [docs, setDocs] = useState({ aadhaarFront: null, aadhaarBack: null, photo: null, gstCert: null })
   const [feasibility, setFeasibility] = useState(null)
+  // Optional FTTH building: when a unit is chosen it replaces the area-based check.
+  const [ftthSel, setFtthSel] = useState(null)
+  const [ftthError, setFtthError] = useState('')
 
   const [submitted, setSubmitted] = useState(false)
   const [cafNo,     setCafNo]     = useState('')
@@ -208,6 +215,15 @@ export default function AddCustomer() {
   }
 
   function handleSubmit() {
+    if (ftthSel?.unitId) {
+      const fe = checkUnitFeasibility(ftthSel.unitId, 'BB')
+      if (fe.result === 'Not feasible') {
+        setFtthError(`FTTH feasibility: ${fe.reasons[0]}`)
+        setStep(2)
+        return
+      }
+    }
+    setFtthError('')
     const plan = PLANS.find(p => p.id === form.planId)
     const isCorporate = ctype === 'B2B'
     const fullName = `${form.firstName} ${form.lastName}`.trim()
@@ -304,6 +320,11 @@ export default function AddCustomer() {
 
     addCustomer(newCustomer)
     logAudit({ module: 'Customers', action: 'Create', details: `Customer ${newCustomer.id} (${fullName}) created via Add Customer wizard` })
+    // FTTH unit chosen: activate the suggested FAT port directly (admin flow).
+    if (ftthSel?.unitId) {
+      try { activateForCustomer(newCustomer, ftthSel.unitId, getCurrentUser()?.name ?? 'System') }
+      catch (e) { logAudit({ module: 'FTTH', action: 'Edit', details: `FTTH port activation failed for ${newCustomer.id}: ${e.message}` }) }
+    }
     dispatchNotification('newConnectionActivated', newCustomer, { plan: newCustomer.plan ?? '' }, 'Trigger')
     setCustomerId(newCustomer.id)
     setCafNo(caf)
@@ -545,7 +566,7 @@ export default function AddCustomer() {
                     <option value="">Select Area</option>
                     {Object.keys(AREAS_MAP).map(a => <option key={a}>{a}</option>)}
                   </Select>
-                  {feasibility !== null && (
+                  {feasibility !== null && !ftthSel?.unitId && (
                     feasibility.available ? (
                       <p className="mt-1.5 flex items-center gap-1.5 text-xs font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2">
                         <CheckCircle2 size={13} className="shrink-0" />
@@ -585,6 +606,13 @@ export default function AddCustomer() {
                     placeholder="BOX-KRM-042"
                   />
                 </FormField>
+
+                {/* FTTH building — real unit-based feasibility (replaces the area check when used) */}
+                <div className="col-span-3 rounded-xl border border-surface-border p-4 space-y-2">
+                  <p className="text-sm font-semibold text-gray-700">FTTH building (optional)</p>
+                  {ftthError && <p className="text-sm text-red-600">{ftthError}</p>}
+                  <FtthUnitPicker value={ftthSel} onChange={v => { setFtthSel(v); setFtthError('') }} areaHint={form.subArea || form.area} />
+                </div>
 
                 {/* Level 4 – Street */}
                 <div className="col-span-2">

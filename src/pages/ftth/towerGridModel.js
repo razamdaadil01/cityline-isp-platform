@@ -5,7 +5,8 @@ import {
   isDropOverLimit, getFtthSettings, USED_PORT_STATES,
 } from '../../data/ftthStore'
 
-export const fmtDbm = v => `${String(v).replace('-', '−')} dBm`
+import { fmtDbm, fmtDbmNum } from './ftthShared'
+export { fmtDbm }
 
 // One FAT as the grid needs it: usage, latest reading and the issue flags.
 function fatInfo(fat) {
@@ -60,7 +61,7 @@ export function cellText(cell) {
   const parts = []
   if (cell.units.length) parts.push(`${cell.units.length} flats`)
   cell.mounted.forEach(i => {
-    parts.push(`FAT ${i.fat.shortLabel} ${i.usage.used}/${i.usage.capacity}${i.reading ? ` · ${String(i.reading.dbm).replace('-', '−')}` : ' · no reading'}`)
+    parts.push(`FAT ${i.fat.shortLabel} ${i.usage.used}/${i.usage.capacity}${i.reading ? ` · ${fmtDbmNum(i.reading.dbm)}` : ' · no reading'}`)
   })
   if (cell.uncovered) parts.push('NOT COVERED')
   return parts.join(' · ')

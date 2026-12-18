@@ -11,6 +11,10 @@ import {
 } from '../data/installationsStore'
 import { logAudit } from '../data/auditLogStore'
 import { getAllCustomers } from '../data/customersData'
+import { getCurrentUser } from '../data/sessionStore'
+import { describeInstallationFtth, validateFtthCompletion, completeFtthInstallation } from '../utils/ftthFlow'
+import { getFtthSettings } from '../data/ftthStore'
+import { fmtDbm } from './ftth/ftthShared'
 import { dispatchNotification } from '../utils/notificationDispatch'
 import Button from '../components/ui/Button'
 import Modal from '../components/ui/Modal'
@@ -448,6 +452,9 @@ export default function InstallationDetail() {
   const [dispatchOpen,  setDispatchOpen]  = useState(false)
   const [progressOpen,  setProgressOpen]  = useState(false)
   const [completedCustomerId, setCompletedCustomerId] = useState(null)
+  // FTTH completion fields (only used when the installation carries an FTTH port).
+  const [ftthForm, setFtthForm] = useState({ qrScanned: false, dropLengthM: '', reason: '', ontSerial: '', rxDbm: '', portId: '' })
+  const [ftthError, setFtthError] = useState('')
 
   useEffect(() => subscribeInstallations(setInstallations), [])
 
@@ -573,6 +580,7 @@ export default function InstallationDetail() {
   const stageIndex    = TIMELINE_STAGES.indexOf(status)
   const isCompleted   = status === 'Completed'
   const isCancelled   = status === 'Cancelled' || status === 'Failed'
+  const ftthInfo = describeInstallationFtth(inst)
 
   return (
     <div className="p-6 space-y-5">
@@ -611,6 +619,30 @@ export default function InstallationDetail() {
 
         {/* ── Left Column ── */}
         <div className="lg:col-span-2 space-y-4">
+
+          {/* FTTH connection (only for installations reserved against a FAT port) */}
+          {ftthInfo && (
+            <Card className="px-4">
+              <CardHeader title="FTTH Connection" />
+              <div className="grid grid-cols-2 gap-x-8 gap-y-5">
+                <InfoCell label="FAT"><span className="font-mono text-xs font-semibold">{ftthInfo.fat.code}</span><span className="block text-xs text-gray-400">{ftthInfo.fat.shortLabel}</span></InfoCell>
+                <InfoCell label="Tower / Floor / Shaft" value={`${ftthInfo.tower?.code ?? '—'} / ${ftthInfo.mountFloor?.code ?? '—'} / ${ftthInfo.shaftCode}`} />
+                <InfoCell label="Unit" value={ftthInfo.unit?.code} />
+                <InfoCell label="Reserved port" value={ftthInfo.port ? `#${ftthInfo.port.portNo} (${ftthInfo.port.state})` : '—'} />
+                <InfoCell label="PON" value={ftthInfo.ponLabel || 'Not linked'} />
+                <InfoCell label="Expected power" value={ftthInfo.lastReading ? fmtDbm(ftthInfo.lastReading.dbm) : 'no reading'} />
+                <InfoCell label="FAT photo" value={ftthInfo.fat.photoName || 'none'} />
+                <InfoCell label="Location">
+                  {ftthInfo.fat.geo?.lat != null
+                    ? <a className="text-brand-blue hover:underline inline-flex items-center gap-1" target="_blank" rel="noopener noreferrer" href={`https://www.google.com/maps?q=${ftthInfo.fat.geo.lat},${ftthInfo.fat.geo.lng}`}>Open in Maps <ExternalLink size={12} /></a>
+                    : <span className="text-gray-400">no geo</span>}
+                </InfoCell>
+                <InfoCell label="Other free ports" className="col-span-2">
+                  {ftthInfo.otherFree.length ? ftthInfo.otherFree.map(p => `#${p.portNo}`).join(', ') : 'none'}
+                </InfoCell>
+              </div>
+            </Card>
+          )}
 
           {/* Customer Details */}
           <Card className="px-4">
@@ -958,13 +990,30 @@ export default function InstallationDetail() {
       </Modal>
 
       {/* Mark Completed */}
-      <Modal isOpen={completeOpen} onClose={() => setCompleteOpen(false)} title="Mark as Completed" size="sm"
+      <Modal isOpen={completeOpen} onClose={() => setCompleteOpen(false)} title="Mark as Completed" size={inst.ftth ? 'md' : 'sm'}
         footer={<>
           <Button variant="secondary" size="sm" onClick={() => setCompleteOpen(false)}>Cancel</Button>
           <Button size="sm" className="bg-emerald-600 hover:bg-emerald-700"
             onClick={() => {
+              const by = getCurrentUser()?.name ?? 'System'
+              const fv = { ...ftthForm, portId: ftthForm.portId || inst.ftth?.portId }
+              if (inst.ftth) {
+                try { validateFtthCompletion(inst, fv) } catch (e) { setFtthError(e.message); return }
+              }
+              setFtthError('')
               const result = doStatus('Completed', { _note: 'Installation completed successfully' })
               setCompleteOpen(false)
+              if (result?.id && inst.ftth) {
+                try {
+                  const done = completeFtthInstallation(inst, result, fv, by)
+                  const latest = getInstallations().find(i => i.id === inst.id)
+                  if (latest && done) saveInstallation({ ...latest, ftth: { ...latest.ftth, portId: done.portId, dropLengthM: Number(fv.dropLengthM), ontSerial: fv.ontSerial, rxDbm: Number(fv.rxDbm) } })
+                } catch (e) {
+                  setToast(`Customer created, but FTTH port activation failed: ${e.message}`)
+                  setCompletedCustomerId(result.id)
+                  return
+                }
+              }
               if (result?.ekycBlocked) {
                 setToast(`Cannot complete: ${result.reason}`)
                 logAudit({ module: 'Installations', action: 'Edit', details: `Installation ${inst.id} completion blocked — eKYC not completed for ${inst.customerName}` })
@@ -984,6 +1033,37 @@ export default function InstallationDetail() {
           <div className="bg-emerald-50 border border-emerald-200 rounded-lg px-4 py-3">
             <p className="text-xs text-emerald-700 font-medium">{inst.area} · {inst.plan}</p>
           </div>
+          {inst.ftth && ftthInfo && (
+            <div className="space-y-3 border-t border-surface-border pt-3">
+              <p className="text-xs font-semibold text-gray-500 uppercase">FTTH connection · {ftthInfo.fat.shortLabel}</p>
+              {ftthError && <p className="text-sm text-red-600">{ftthError}</p>}
+              <label className="flex items-center gap-2 text-sm text-gray-700">
+                <input type="checkbox" checked={ftthForm.qrScanned} onChange={e => setFtthForm(f => ({ ...f, qrScanned: e.target.checked }))} /> FAT QR scanned <span className="text-xs text-gray-400">(marks the label verified)</span>
+              </label>
+              <div className="grid grid-cols-2 gap-3">
+                <FormField label="Drop length (m)" required>
+                  <Input type="number" min={0} value={ftthForm.dropLengthM} onChange={e => setFtthForm(f => ({ ...f, dropLengthM: e.target.value }))} />
+                </FormField>
+                <FormField label="ONT serial" required>
+                  <Input value={ftthForm.ontSerial} onChange={e => setFtthForm(f => ({ ...f, ontSerial: e.target.value }))} />
+                </FormField>
+                <FormField label="ONT Rx power (dBm)" required>
+                  <Input type="number" step="0.1" value={ftthForm.rxDbm} onChange={e => setFtthForm(f => ({ ...f, rxDbm: e.target.value }))} placeholder="-20.5" />
+                </FormField>
+                <FormField label="Port used" required>
+                  <Select value={ftthForm.portId || inst.ftth.portId} onChange={e => setFtthForm(f => ({ ...f, portId: e.target.value }))}>
+                    {ftthInfo.port && <option value={inst.ftth.portId}>#{ftthInfo.port.portNo} (reserved)</option>}
+                    {ftthInfo.otherFree.filter(p => p.id !== inst.ftth.portId).map(p => <option key={p.id} value={p.id}>#{p.portNo} (free — swap)</option>)}
+                  </Select>
+                </FormField>
+              </div>
+              {Number(ftthForm.dropLengthM) > getFtthSettings().maxDropLengthM && (
+                <FormField label={`Reason (drop over ${getFtthSettings().maxDropLengthM} m)`} required>
+                  <Textarea rows={2} value={ftthForm.reason} onChange={e => setFtthForm(f => ({ ...f, reason: e.target.value }))} />
+                </FormField>
+              )}
+            </div>
+          )}
         </div>
       </Modal>
 

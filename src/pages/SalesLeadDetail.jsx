@@ -11,6 +11,8 @@ import {
   // Eye, // PROFORMA INVOICE — disabled; only used by the commented-out PI "View" buttons below.
 } from 'lucide-react'
 import { getLeads, saveLead, subscribeLeads, canMoveLeadToStage } from '../data/leadsStore'
+import FtthLeadCard from '../components/ftth/FtthLeadCard'
+import { reserveForLead } from '../utils/ftthFlow'
 import { getLeadPortalInfo } from '../data/leadTrackStore'
 import { findEkycRecord } from '../data/ekycRecordsStore'
 import { saveFeasibilityRequest, getFeasibilityRequests, subscribeFeasibility, updateFeasibilityStatus } from '../data/feasibilityStore'
@@ -627,6 +629,7 @@ function newInstHwRow(name = '', qty = '', unit = 'pcs') { return { id: Date.now
 function newInstWireRow(name = '', qty = '', unit = 'm')  { return { id: Date.now() + Math.random(), name, qty, unit } }
 
 function VisitInstallationModal({ isOpen, onClose, lead, linkedFeasibility, onCreated }) {
+  const [ftthError, setFtthError] = useState('')
   const [form, setForm] = useState({ slotDate: '', slot: 'Morning', team: '', engineers: [], notes: '' })
   const [engSearch, setEngSearch] = useState('')
   const [hwToggle, setHwToggle] = useState(false)
@@ -660,6 +663,10 @@ function VisitInstallationModal({ isOpen, onClose, lead, linkedFeasibility, onCr
     const actor = lead.assigned ?? 'Arjun Kumar'
     const primaryEngineer = FIELD_ENGINEERS.find(e => e.name === form.engineers[0])
     const slotTime = form.slot === 'Morning' ? '09:00' : form.slot === 'Afternoon' ? '14:00' : '18:00'
+    // FTTH lead: re-check feasibility and reserve a FAT port before scheduling.
+    const fx = reserveForLead(lead, actor)
+    if (!fx.ok) { setFtthError(fx.reasons.join(' ')); return }
+    setFtthError('')
     saveInstallation({
       id: nextInstallationId(),
       leadId: lead.id,
@@ -681,6 +688,7 @@ function VisitInstallationModal({ isOpen, onClose, lead, linkedFeasibility, onCr
       wireRequired: hwToggle,
       wires: hwToggle ? wireItems.map(r => ({ name: r.name, qty: r.qty })) : [],
       notes: form.notes,
+      ...(fx.ftth ? { ftth: fx.ftth } : {}),
       createdAt: TODAY,
       timeline: [
         { status: 'Scheduled', date: TODAY, by: actor, note: `Installation scheduled from lead ${lead.id}` },
@@ -698,6 +706,7 @@ function VisitInstallationModal({ isOpen, onClose, lead, linkedFeasibility, onCr
       </>}
     >
       <div className="space-y-4">
+        {ftthError && <p className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2">FTTH: {ftthError}</p>}
         <FormField label="Installation Date" required>
           <Input type="date" value={form.slotDate} onChange={e => set('slotDate', e.target.value)} />
         </FormField>
@@ -3039,9 +3048,18 @@ export default function SalesLeadDetail() {
     }
 
     // Enterprise Won → create installation record so Path B can convert it.
+    let fxLeadFtth = null
     if (targetStage === 'Won' && lead.pipeline === 'Enterprise') {
       const existing = getInstallations().find(i => i.leadId === lead.id)
       if (!existing) {
+        // FTTH unit on the lead: re-check feasibility and reserve a port first.
+        const fx = reserveForLead(lead, lead.assigned ?? 'System')
+        if (!fx.ok) {
+          setFeasGateToast(`FTTH: ${fx.reasons.join(' ')}`)
+          setTimeout(() => setFeasGateToast(null), 5000)
+          return
+        }
+        fxLeadFtth = fx.leadFtth ?? null
         const newInstId = nextInstallationId()
         saveInstallation({
           id: newInstId,
@@ -3050,6 +3068,7 @@ export default function SalesLeadDetail() {
           area: lead.area ?? '',
           timeline: [{ status: 'Scheduled', date: TODAY, by: lead.assigned ?? 'Admin', note: 'Auto-created when lead moved to Won' }],
           status: 'Scheduled',
+          ...(fx.ftth ? { ftth: fx.ftth } : {}),
           createdAt: TODAY,
           createdBy: lead.assigned ?? 'Admin',
         })
@@ -3078,6 +3097,7 @@ export default function SalesLeadDetail() {
       daysInStage: 0,
       lastActivity: `Moved to ${targetStage}`,
       ...(targetStage === 'Feasibility' ? { feasibilityRequired: true } : {}),
+      ...(fxLeadFtth ? { ftth: fxLeadFtth } : {}),
       stageHistory: updatedHistory,
       activityLog: [newActivityEntry, ...(lead.activityLog ?? [])],
     }
@@ -3237,6 +3257,14 @@ export default function SalesLeadDetail() {
 
     const TODAY_ISO = new Date().toISOString().split('T')[0]
 
+    // FTTH lead: re-check feasibility and reserve a port (reuses a valid reservation).
+    const fx = reserveForLead(lead, lead.assigned ?? 'System')
+    if (!fx.ok) {
+      setFeasGateToast(`FTTH: ${fx.reasons.join(' ')}`)
+      setTimeout(() => setFeasGateToast(null), 5000)
+      return
+    }
+
     // Find or create the installation record for this lead
     const existing = getInstallations().find(i => i.leadId === lead.id)
     const inst = existing ?? {
@@ -3250,6 +3278,7 @@ export default function SalesLeadDetail() {
 
     saveInstallation({
       ...inst,
+      ...(fx.ftth && !inst.ftth ? { ftth: fx.ftth } : {}),
       deviceType:   hwFormData.deviceType,
       deviceModel:  hwFormData.deviceModel,
       serialNumber: hwFormData.serialNumber,
@@ -3273,6 +3302,7 @@ export default function SalesLeadDetail() {
       const newActivityEntry = { id: Date.now(), icon: '🔧', text: 'Hardware assigned — Lead moved to Installation Visit', user: lead.assigned ?? 'Arjun Kumar', time: 'just now' }
       saveLead({
         ...lead,
+        ...(fx.leadFtth ? { ftth: fx.leadFtth } : {}),
         stage: 'Installation Visit',
         daysInStage: 0,
         lastActivity: 'Hardware assigned',
@@ -4490,6 +4520,8 @@ export default function SalesLeadDetail() {
             </div>
           </div>
 
+          {lead.ftth?.unitId && <FtthLeadCard lead={lead} />}
+
           {/* Installation — always shown; sourced from the real Installation record
               linked to this lead (if one exists), with a "Not scheduled yet" fallback. */}
           <div className="bg-white rounded-xl border border-surface-border shadow-card py-5 px-4">
@@ -4664,7 +4696,7 @@ export default function SalesLeadDetail() {
         onCreated={() => {
           closeLeadDetailModal()
           saveLead({
-            ...lead,
+            ...(getLeads().find(l => l.id === lead.id) ?? lead),
             activityLog: [
               { id: Date.now(), icon: '🔧', text: 'Installation visit scheduled', user: lead.assigned ?? 'Arjun Kumar', time: 'just now' },
               ...(lead.activityLog ?? []),
