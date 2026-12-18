@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo } from 'react'
+import { Link } from 'react-router-dom'
 import { Plus, Pencil, Trash2, Building, X, AlertTriangle, Layers3 } from 'lucide-react'
 import Button from '../../components/ui/Button'
 import Badge from '../../components/ui/Badge'
@@ -7,7 +8,7 @@ import { FormField, Input, Select, Textarea } from '../../components/ui/FormInpu
 import {
   subscribeFtth, getFtthProject, getTowers, getTowerSummary, getFloors, getShafts, getUnits, getUnit, getFloor,
   getProjectCapacity, saveTower, deleteTower, generateFloors, previewGenerateFloors, saveShaft,
-  previewGenerateUnits, generateUnits, saveUnit,
+  previewGenerateUnits, generateUnits, saveUnit, getFat, getUnitPort, describePonPort,
   TOWER_TYPES, SHAFT_TYPES, DUCT_SIZES_MM, DUCT_USES, UNIT_TYPES, UNIT_STATUSES, UNIT_CODE_PATTERNS,
   LIFECYCLE_STATUSES,
 } from '../../data/ftthStore'
@@ -236,7 +237,7 @@ function FloorGrid({ tower, onOpenUnit, selectedUnitId }) {
   )
 }
 
-function UnitDrawer({ unitId, canEdit, onClose }) {
+function UnitDrawer({ unitId, canEdit, onClose, projectId }) {
   const unit = unitId ? getUnit(unitId) : null
   const [type, setType] = useState('')
   const [status, setStatus] = useState('')
@@ -277,7 +278,21 @@ function UnitDrawer({ unitId, canEdit, onClose }) {
         </FormField>
         <div className="text-sm text-gray-500">
           <span className="text-xs text-gray-400 block">Covering FAT</span>
-          not assigned yet
+          {(() => {
+            const fat = unit.coveringFatId ? getFat(unit.coveringFatId) : null
+            if (!fat) return 'not assigned yet'
+            const port = getUnitPort(unit.id)
+            return (
+              <>
+                <Link to={`/ftth/projects/${projectId}/fats-ports?fat=${fat.id}`} className="font-mono text-xs text-brand-blue hover:underline">{fat.code}</Link>
+                <span className="block text-xs text-gray-500 mt-0.5">
+                  {port ? `Port ${port.portNo} · ${port.state}` : 'No port assigned'}
+                  {unit.estDropLengthM != null ? ` · est. drop ${unit.estDropLengthM} m` : ''}
+                </span>
+                {fat.linkedPonPortId && <span className="block text-xs text-gray-400">{describePonPort(fat.linkedPonPortId)}</span>}
+              </>
+            )
+          })()}
         </div>
         {error && <p className="text-sm text-red-600">{error}</p>}
       </div>
@@ -525,7 +540,7 @@ export default function FtthTowersTab({ project }) {
         </div>
       </div>
 
-      <UnitDrawer unitId={unitId} canEdit={canEdit} onClose={() => setUnitId(null)} />
+      <UnitDrawer unitId={unitId} canEdit={canEdit} projectId={project.id} onClose={() => setUnitId(null)} />
       <TowerModal
         project={project} tower={towerModal.tower} isOpen={towerModal.open} defaultCode={defaultCode}
         onClose={() => setTowerModal({ open: false, tower: null })}

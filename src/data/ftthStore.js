@@ -20,6 +20,7 @@
 
 import { logAudit } from './auditLogStore'
 import hierarchyStore from './hierarchyStore'
+import { CUSTOMERS } from './customersData'
 
 // ── Master data ──────────────────────────────────────────────────────────
 
@@ -100,6 +101,8 @@ let _towers = []
 let _floors = []
 let _shafts = []
 let _units = []
+let _fats = []
+let _fatPorts = []
 const _listeners = []
 
 function notify() {
@@ -345,7 +348,7 @@ export function getUnits({ towerId, floorId, projectId } = {}) {
 export function getUnit(id) { return _units.find(u => u.id === id) ?? null }
 
 // Placeholder until F3 introduces FAT boxes: a tower with any FAT can't be deleted.
-function towerHasFats() { return false }
+function towerHasFats(towerId) { return _fats.some(f => f.towerId === towerId) }
 
 // Per-tower roll-up for the tower cards.
 export function getTowerSummary(towerId) {
@@ -701,6 +704,584 @@ function seedLocationTree() {
   }
 }
 
+// ── FAT register + FAT ports (F3) ─────────────────────────────────────────
+// A FAT's identity (id/code/shortLabel) comes ONLY from where it physically
+// sits: project, tower, mount floor, shaft, seq. The linked PON port and the
+// S1 label are attributes shown next to the id — re-linking never touches it.
+
+export const FAT_RATIOS = ['1:8', '1:16', '1:32']
+export const FAT_STAGES = ['S2', 'S3']
+export const FAT_PHYSICAL_PORTS = [8, 16, 32]
+export const FAT_STATUSES = ['Planned', 'Installed', 'Active', 'Faulty', 'Retired']
+export const PORT_STATES = ['Free', 'Reserved', 'Active', 'Suspended', 'Vacant', 'Faulty']
+export const USED_PORT_STATES = ['Reserved', 'Active', 'Suspended', 'Vacant']
+export const WAVELENGTHS_NM = [1310, 1490, 1550]
+
+const ratioOutputs = r => Number(String(r).split(':')[1]) || 0
+const pad2 = v => String(v).padStart(2, '0')
+const floorTag = floorCode => `F${String(floorCode).padStart(2, '0')}`
+const isUsed = p => USED_PORT_STATES.includes(p.state)
+
+function fatLabels(project, tower, floor, shaft, seq) {
+  const shortLabel = `${tower.code}-${floorTag(floor.code)}-${shaft.code}-${pad2(seq)}`
+  return { shortLabel, code: `${project.code}-${shortLabel}` }
+}
+
+// Deterministic 8–30 m estimate from the unit code (seed / default only).
+function estDropFor(code) {
+  let h = 0
+  for (let i = 0; i < code.length; i++) h = (h * 31 + code.charCodeAt(i)) >>> 0
+  return 8 + (h % 23)
+}
+
+// ── Getters (reads auto-release expired reservations) ───────────────────
+
+export function getFats(projectId) {
+  expireReservations()
+  return _fats.filter(f => f.projectId === projectId).sort((a, b) => a.code.localeCompare(b.code, undefined, { numeric: true }))
+}
+export function getFat(id) { return _fats.find(f => f.id === id) ?? null }
+export function getFatByCode(code) { return _fats.find(f => f.code === code) ?? null }
+export function getFatPorts(fatId) {
+  expireReservations()
+  return _fatPorts.filter(p => p.fatId === fatId).sort((a, b) => a.portNo - b.portNo)
+}
+export function getFatPort(id) { expireReservations(); return _fatPorts.find(p => p.id === id) ?? null }
+
+// The used port serving a unit (if any).
+export function getUnitPort(unitId) {
+  expireReservations()
+  return _fatPorts.find(p => p.unitId === unitId && isUsed(p)) ?? null
+}
+
+export function getFatUsage(fatId) {
+  expireReservations()
+  const fat = getFat(fatId)
+  const ports = _fatPorts.filter(p => p.fatId === fatId)
+  const byState = Object.fromEntries(PORT_STATES.map(s => [s, 0]))
+  ports.forEach(p => { byState[p.state] += 1 })
+  const capacity = fat?.portCapacity ?? ports.length
+  const used = ports.filter(isUsed).length
+  return { capacity, used, free: byState.Free, faulty: byState.Faulty, pct: capacity ? Math.round((used / capacity) * 100) : 0, byState }
+}
+
+export function isDropOverLimit(port) {
+  return port?.dropLengthM != null && Number(port.dropLengthM) > _settings.maxDropLengthM
+}
+
+export function getProjectFatSummary(projectId) {
+  const fats = getFats(projectId)
+  let totalPorts = 0, used = 0, free = 0, faulty = 0, warn = 0, drops = 0
+  fats.forEach(f => {
+    const u = getFatUsage(f.id)
+    totalPorts += u.capacity; used += u.used; free += u.free; faulty += u.faulty
+    if (u.pct >= _settings.fatWarnPct) warn += 1
+    drops += _fatPorts.filter(p => p.fatId === f.id && isUsed(p) && isDropOverLimit(p)).length
+  })
+  return {
+    fats: fats.length, totalPorts, used, free, faulty,
+    utilPct: totalPorts ? Math.round((used / totalPorts) * 100) : 0, fatsWarn: warn, dropsOver: drops,
+  }
+}
+
+// PON ports selectable for a project: every PON port of the OLTs under its hierarchy site.
+export function getProjectPonPorts(projectId) {
+  const project = getFtthProject(projectId)
+  if (!project?.hierarchySiteId) return []
+  const locIds = hierarchyStore.getLocations(project.hierarchySiteId).map(l => l.id)
+  const out = []
+  hierarchyStore.getOLTs().filter(o => locIds.includes(o.locationId)).forEach(olt => {
+    hierarchyStore.getPONPorts(olt.id).forEach(pp => out.push({
+      id: pp.id, oltId: olt.id, oltName: olt.name, portNumber: pp.portNumber, label: `${olt.name} · PON ${pad2(pp.portNumber)}`,
+    }))
+  })
+  return out.sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true }))
+}
+
+export function describePonPort(ponPortId) {
+  if (!ponPortId) return ''
+  const pp = hierarchyStore.getPONPorts().find(p => p.id === ponPortId)
+  if (!pp) return ponPortId
+  const olt = hierarchyStore.getOLTs().find(o => o.id === pp.oltId)
+  return `${olt?.name ?? pp.oltId} · PON ${pad2(pp.portNumber)}`
+}
+
+// Live code preview for the Add FAT modal.
+export function previewFatCode(projectId, towerId, shaftId, floorId) {
+  const project = getFtthProject(projectId), tower = getTower(towerId), shaft = _shafts.find(s => s.id === shaftId), floor = getFloor(floorId)
+  if (!project || !tower || !shaft || !floor) return null
+  const seq = nextFatSeq(shaftId, floorId)
+  return { seq, ...fatLabels(project, tower, floor, shaft, seq) }
+}
+function nextFatSeq(shaftId, floorId) {
+  const used = _fats.filter(f => f.shaftId === shaftId && f.mountFloorId === floorId).map(f => f.seq)
+  return (used.length ? Math.max(...used) : 0) + 1
+}
+
+// ── Internals ────────────────────────────────────────────────────────────
+
+function mkPort(fatId, portNo) {
+  return {
+    id: newId(), fatId, portNo, state: 'Free', unitId: null, customerId: null, leadId: null, legacyName: '',
+    reservedUntil: null, dropLengthM: null, ontSerial: '', history: [],
+  }
+}
+
+function setPort(next) { _fatPorts = _fatPorts.map(p => p.id === next.id ? next : p) }
+
+// Missing items that stop a FAT going Active (V12).
+export function fatActiveBlockers(fat) {
+  const miss = []
+  if (fat.geo?.lat == null || fat.geo?.lng == null || fat.geo.lat === '' || fat.geo.lng === '') miss.push('geo location')
+  if (!fat.photoName) miss.push('photo')
+  if (!(fat.powerReadings?.length > 0)) miss.push('at least one power reading')
+  return miss
+}
+
+function checkStatusChange(fat, status) {
+  if (status === fat.status) return
+  if (status === 'Active') {
+    const miss = fatActiveBlockers(fat)
+    if (miss.length) throw new Error(`${fat.code} can't go Active — missing: ${miss.join(', ')}.`)
+  }
+  if (status === 'Retired') {
+    const used = _fatPorts.filter(p => p.fatId === fat.id && isUsed(p)).length
+    if (used > 0) throw new Error(`${fat.code} still has ${used} used port(s). Free them before retiring the FAT.`)
+  }
+}
+
+// Writes covering-FAT + est drop onto the units of the FAT's served floors.
+// Throws (writes nothing) when a unit is already covered by another FAT.
+function applyCoverage(fat, { dry = false } = {}) {
+  const served = new Set(fat.servedFloorIds)
+  const conflicts = _units.filter(u => u.towerId === fat.towerId && served.has(u.floorId) && u.coveringFatId && u.coveringFatId !== fat.id && getFat(u.coveringFatId))
+  if (conflicts.length) {
+    const u = conflicts[0]
+    throw new Error(`Unit ${u.code} is already covered by ${getFat(u.coveringFatId).code}; it can't also be covered by ${fat.code}.`)
+  }
+  if (dry) return
+  _units = _units.map(u => {
+    if (u.towerId !== fat.towerId) return u
+    if (served.has(u.floorId)) return u.coveringFatId === fat.id ? u : { ...u, coveringFatId: fat.id, estDropLengthM: u.estDropLengthM ?? estDropFor(u.code) }
+    if (u.coveringFatId === fat.id) return { ...u, coveringFatId: null, estDropLengthM: null }
+    return u
+  })
+}
+
+function validateFat(f, existing) {
+  const errors = {}
+  const tower = getTower(f.towerId)
+  const shaft = _shafts.find(s => s.id === f.shaftId)
+  const floor = getFloor(f.mountFloorId)
+  if (!tower) errors.towerId = 'Pick a tower.'
+  else if (!getFtthProject(tower.projectId)) errors.towerId = 'Tower has no project.'
+  if (!shaft || (tower && shaft.towerId !== tower.id)) errors.shaftId = 'Pick a shaft of this tower.'
+  if (!floor || (tower && floor.towerId !== tower.id)) errors.mountFloorId = 'Pick a mount floor of this tower.'
+  if (!(f.servedFloorIds?.length > 0)) errors.servedFloorIds = 'Select at least one served floor.'
+  else if (tower && f.servedFloorIds.some(id => getFloor(id)?.towerId !== tower.id)) errors.servedFloorIds = 'Served floors must belong to the same tower.'
+  if (!FAT_RATIOS.includes(f.splitterRatio)) errors.splitterRatio = 'Pick a splitter ratio.'
+  if (!FAT_STAGES.includes(f.splitterStage)) errors.splitterStage = 'Pick S2 or S3.'
+  if (!FAT_PHYSICAL_PORTS.includes(Number(f.physicalPorts))) errors.physicalPorts = 'Physical ports must be 8, 16 or 32.'
+  if (f.status && !FAT_STATUSES.includes(f.status)) errors.status = 'Unknown status.'
+  if (f.linkedPonPortId) {
+    const ok = getProjectPonPorts(tower?.projectId).some(p => p.id === f.linkedPonPortId)
+    if (!ok) errors.linkedPonPortId = "Pick a PON port of this project's OLTs."
+  }
+  return errors
+}
+
+// ── FAT CRUD ─────────────────────────────────────────────────────────────
+
+export function saveFat(fat, by = 'System') {
+  const existing = fat.id ? getFat(fat.id) : null
+  // Location (tower / shaft / mount floor / seq) is identity: fixed once created.
+  const src = existing ? { ...fat, towerId: existing.towerId, shaftId: existing.shaftId, mountFloorId: existing.mountFloorId } : fat
+  const errors = validateFat(src, existing)
+  if (Object.keys(errors).length) fail(errors)
+
+  const tower = getTower(src.towerId)
+  const project = getFtthProject(tower.projectId)
+  const shaft = _shafts.find(s => s.id === src.shaftId)
+  const floor = getFloor(src.mountFloorId)
+  const seq = existing ? existing.seq : nextFatSeq(shaft.id, floor.id)
+  const labels = fatLabels(project, tower, floor, shaft, seq)
+  if (!existing && _fats.some(f => f.code === labels.code)) fail({ code: `FAT code ${labels.code} already exists.` })
+
+  const ratio = src.splitterRatio
+  const physicalPorts = Number(src.physicalPorts)
+  const portCapacity = Math.min(ratioOutputs(ratio), physicalPorts)
+  const at = nowIso()
+  const status = src.status || existing?.status || 'Planned'
+  const base = {
+    servedFloorIds: [...new Set(src.servedFloorIds)], splitterRatio: ratio, splitterStage: src.splitterStage,
+    physicalPorts, portCapacity,
+    linkedPonPortId: src.linkedPonPortId || null, linkedS1Label: (src.linkedS1Label ?? '').trim(),
+    geo: { lat: src.geo?.lat === '' ? null : src.geo?.lat ?? null, lng: src.geo?.lng === '' ? null : src.geo?.lng ?? null },
+    photoName: src.photoName || null, status, legacyName: (src.legacyName ?? '').trim(),
+  }
+  const saved = existing
+    ? { ...existing, ...base, updatedAt: at }
+    : {
+        id: newId(), projectId: project.id, towerId: tower.id, shaftId: shaft.id, mountFloorId: floor.id, seq, ...labels,
+        labelVerified: false, labelVerifiedAt: null, powerReadings: [], repatchLog: [], createdAt: at, updatedAt: at, ...base,
+      }
+
+  // V1: capacity can't drop below used ports; only untouched Free ports are removed.
+  const ports = _fatPorts.filter(p => p.fatId === saved.id)
+  if (existing && portCapacity < ports.length) {
+    const used = ports.filter(isUsed).length
+    if (portCapacity < used) fail({ splitterRatio: `Capacity ${portCapacity} is below the ${used} used port(s) (V1).` })
+    const doomed = ports.filter(p => p.portNo > portCapacity)
+    if (doomed.some(p => p.state !== 'Free' || p.history.length > 0)) fail({ splitterRatio: 'Ports above the new capacity have state or history; free them first.' })
+  }
+  if (existing) checkStatusChange(existing.status === saved.status ? saved : { ...saved, status: existing.status }, saved.status)
+  else if (saved.status === 'Active') checkStatusChange({ ...saved, status: 'Planned' }, 'Active')
+  applyCoverage(saved, { dry: true })
+
+  _fats = existing ? _fats.map(f => f.id === saved.id ? saved : f) : [..._fats, saved]
+  if (existing) {
+    _fatPorts = _fatPorts.filter(p => p.fatId !== saved.id || p.portNo <= portCapacity)
+  }
+  const have = _fatPorts.filter(p => p.fatId === saved.id).length
+  const add = []
+  for (let n = have + 1; n <= portCapacity; n++) add.push(mkPort(saved.id, n))
+  if (add.length) _fatPorts = [..._fatPorts, ...add]
+  applyCoverage(saved)
+  notify()
+  logAudit({ action: existing ? 'Edit' : 'Create', module: 'FTTH', details: `${existing ? 'Updated' : 'Added'} FAT ${saved.code} (${saved.splitterRatio}, ${saved.portCapacity} ports) by ${by}` })
+  return saved
+}
+
+export function setFatStatus(fatId, status, by = 'System') {
+  const fat = getFat(fatId)
+  if (!fat) throw new Error('FAT not found.')
+  if (!FAT_STATUSES.includes(status)) throw new Error('Unknown status.')
+  checkStatusChange(fat, status)
+  const saved = { ...fat, status, updatedAt: nowIso() }
+  _fats = _fats.map(f => f.id === fat.id ? saved : f)
+  notify()
+  logAudit({ action: 'Edit', module: 'FTTH', details: `FAT ${fat.code} status ${fat.status} → ${status} by ${by}` })
+  return saved
+}
+
+export function deleteFat(fatId, by = 'System') {
+  const fat = getFat(fatId)
+  if (!fat) return
+  const used = _fatPorts.filter(p => p.fatId === fatId && isUsed(p)).length
+  if (used > 0) throw new Error(`${fat.code} has ${used} used port(s) and can't be deleted (V13). Free the ports and Retire it instead.`)
+  _fats = _fats.filter(f => f.id !== fatId)
+  _fatPorts = _fatPorts.filter(p => p.fatId !== fatId)
+  _units = _units.map(u => u.coveringFatId === fatId ? { ...u, coveringFatId: null, estDropLengthM: null } : u)
+  notify()
+  logAudit({ action: 'Delete', module: 'FTTH', details: `Deleted FAT ${fat.code} by ${by}` })
+}
+
+// Updates ONLY linkedPonPortId + the repatch log: code, ports, customers unchanged.
+export function relinkFatPon(fatId, newPonPortId, reason, by = 'System') {
+  const fat = getFat(fatId)
+  if (!fat) throw new Error('FAT not found.')
+  if (!String(reason ?? '').trim()) throw new Error('A reason is required to re-link a FAT.')
+  if (!getProjectPonPorts(fat.projectId).some(p => p.id === newPonPortId)) throw new Error("Pick a PON port of this project's OLTs.")
+  if (newPonPortId === fat.linkedPonPortId) throw new Error('The FAT is already linked to this PON port.')
+  const entry = { at: nowIso(), by, fromPon: fat.linkedPonPortId, toPon: newPonPortId, reason: reason.trim() }
+  const saved = { ...fat, linkedPonPortId: newPonPortId, repatchLog: [...fat.repatchLog, entry], updatedAt: entry.at }
+  _fats = _fats.map(f => f.id === fat.id ? saved : f)
+  notify()
+  logAudit({ action: 'Edit', module: 'FTTH', details: `Re-linked FAT ${fat.code}: ${describePonPort(entry.fromPon) || 'none'} → ${describePonPort(newPonPortId)} (${entry.reason})` })
+  return saved
+}
+
+export function addPowerReading(fatId, { dbm, wavelengthNm, meter, engineer }, by = 'System') {
+  const fat = getFat(fatId)
+  if (!fat) throw new Error('FAT not found.')
+  const v = Number(dbm)
+  if (dbm === '' || dbm == null || Number.isNaN(v) || v > 5 || v < -40) throw new Error('Enter a power reading in dBm (e.g. -17.5).')
+  if (!WAVELENGTHS_NM.includes(Number(wavelengthNm))) throw new Error('Wavelength must be 1310, 1490 or 1550 nm.')
+  const reading = { dbm: v, wavelengthNm: Number(wavelengthNm), meter: (meter ?? '').trim(), engineer: (engineer ?? '').trim() || by, at: nowIso() }
+  const saved = { ...fat, powerReadings: [...fat.powerReadings, reading], updatedAt: reading.at }
+  _fats = _fats.map(f => f.id === fat.id ? saved : f)
+  notify()
+  logAudit({ action: 'Create', module: 'FTTH', details: `Power reading ${v} dBm @ ${reading.wavelengthNm} nm on FAT ${fat.code}` })
+  return reading
+}
+
+export function setFatLabelVerified(fatId, verified, by = 'System') {
+  const fat = getFat(fatId)
+  if (!fat) throw new Error('FAT not found.')
+  const at = nowIso()
+  _fats = _fats.map(f => f.id === fatId ? { ...f, labelVerified: !!verified, labelVerifiedAt: verified ? at : null, updatedAt: at } : f)
+  notify()
+  logAudit({ action: 'Edit', module: 'FTTH', details: `FAT ${fat.code} label ${verified ? 'verified' : 'un-verified'} by ${by}` })
+}
+
+// ── Port state machine ──────────────────────────────────────────────────
+
+const CLEARED = { unitId: null, customerId: null, leadId: null, legacyName: '', reservedUntil: null, dropLengthM: null, ontSerial: '' }
+
+function portCtx(portId) {
+  expireReservations()
+  const port = _fatPorts.find(p => p.id === portId)
+  if (!port) throw new Error('Port not found.')
+  const fat = getFat(port.fatId)
+  return { port, fat }
+}
+
+function commitPort(fat, port, toState, patch, { by, reason, action }) {
+  const at = nowIso()
+  const next = {
+    ...port, ...patch, state: toState,
+    history: [...port.history, { at, by, fromState: port.state, toState, customerId: patch.customerId ?? port.customerId ?? null, unitId: patch.unitId ?? port.unitId ?? null, reason: reason ?? '' }],
+  }
+  setPort(next)
+  notify()
+  logAudit({ action: 'Edit', module: 'FTTH', details: `${action}: FAT ${fat.code} port ${next.portNo} ${port.state} → ${toState}${reason ? ` (${reason})` : ''}` })
+  return next
+}
+
+function setUnitStatus(unitId, status) {
+  const u = getUnit(unitId)
+  if (u && u.status !== status) { _units = _units.map(x => x.id === unitId ? { ...x, status } : x); syncFloorCounts(u.towerId) }
+}
+
+// V5: the unit must be in the FAT's tower and on a served floor.
+function checkUnitServed(fat, unitId) {
+  const u = getUnit(unitId)
+  if (!u) throw new Error('Pick the unit this port serves.')
+  if (u.towerId !== fat.towerId || !fat.servedFloorIds.includes(u.floorId)) {
+    throw new Error(`Unit ${u.code} is not on a floor served by ${fat.code} (V5).`)
+  }
+  return u
+}
+
+// V4: a unit holds one port; (below) a customer holds one port.
+function checkNotAlreadyHeld(portId, { unitId, customerId }) {
+  const other = _fatPorts.find(p => p.id !== portId && isUsed(p) && ((unitId && p.unitId === unitId) || (customerId && p.customerId === customerId)))
+  if (other) {
+    const f = getFat(other.fatId)
+    throw new Error(`Already holds ${f?.code ?? 'another FAT'} port ${other.portNo} (${other.state}) — one service holds one port (V4). Free that port first.`)
+  }
+}
+
+export function reservePort(portId, { leadId = null, unitId, days } = {}, by = 'System') {
+  const { port, fat } = portCtx(portId)
+  if (port.state !== 'Free') throw new Error(`Port ${port.portNo} is ${port.state}; only a Free port can be reserved.`)
+  if (fat.status === 'Retired') throw new Error(`${fat.code} is Retired.`)
+  const usage = getFatUsage(fat.id)
+  if (usage.used >= usage.capacity) throw new Error(`${fat.code} is full (${usage.used}/${usage.capacity}) — reservations are blocked (V1).`)
+  checkUnitServed(fat, unitId)
+  checkNotAlreadyHeld(portId, { unitId })
+  const d = Number(days ?? _settings.reservationDays) || _settings.reservationDays
+  const reservedUntil = new Date(Date.now() + d * 864e5).toISOString()
+  const next = commitPort(fat, port, 'Reserved', { unitId, leadId: leadId || null, reservedUntil }, { by, reason: `Reserved for ${d} day(s)`, action: 'Reserve port' })
+  const u = getUnit(unitId)
+  if (u.status === 'Passed') setUnitStatus(unitId, 'Lead')
+  return next
+}
+
+export function activatePort(portId, { customerId = null, customerName = '', unitId, dropLengthM, ontSerial = '', reason = '' } = {}, by = 'System') {
+  const { port, fat } = portCtx(portId)
+  if (port.state !== 'Free' && port.state !== 'Reserved') throw new Error(`Port ${port.portNo} is ${port.state}; only a Free or Reserved port can be activated.`)
+  const uid = unitId ?? port.unitId
+  checkUnitServed(fat, uid)
+  if (!customerId && !String(customerName).trim()) throw new Error('Pick the customer (or enter a name) for this service.')
+  checkNotAlreadyHeld(portId, { unitId: uid, customerId })
+  if (port.state === 'Free') {
+    const usage = getFatUsage(fat.id)
+    if (usage.used >= usage.capacity) throw new Error(`${fat.code} is full — no more ports can be used (V1).`)
+  }
+  const drop = dropLengthM === '' || dropLengthM == null ? null : Number(dropLengthM)
+  if (drop != null && (Number.isNaN(drop) || drop < 0)) throw new Error('Drop length must be a positive number of metres.')
+  const over = drop != null && drop > _settings.maxDropLengthM
+  if (over && !String(reason).trim()) throw new Error(`Drop length ${drop} m exceeds ${_settings.maxDropLengthM} m — a reason is required (V15).`)
+  const next = commitPort(fat, port, 'Active', {
+    unitId: uid, customerId: customerId || null, legacyName: customerId ? '' : String(customerName).trim(),
+    leadId: port.leadId, reservedUntil: null, dropLengthM: drop, ontSerial: (ontSerial ?? '').trim(),
+  }, { by, reason: over ? `Drop >${_settings.maxDropLengthM} m: ${String(reason).trim()}` : String(reason).trim(), action: 'Activate port' })
+  setUnitStatus(uid, 'Connected')
+  return next
+}
+
+export function suspendPort(portId, reason = '', by = 'System') {
+  const { port, fat } = portCtx(portId)
+  if (port.state !== 'Active') throw new Error('Only an Active port can be suspended.')
+  return commitPort(fat, port, 'Suspended', {}, { by, reason, action: 'Suspend port' })
+}
+
+export function resumePort(portId, reason = '', by = 'System') {
+  const { port, fat } = portCtx(portId)
+  if (port.state !== 'Suspended') throw new Error('Only a Suspended port can be resumed.')
+  return commitPort(fat, port, 'Active', {}, { by, reason, action: 'Resume port' })
+}
+
+// Customer left, drop stays: unit is kept, customer cleared.
+export function vacatePort(portId, reason = '', by = 'System') {
+  const { port, fat } = portCtx(portId)
+  if (port.state !== 'Active' && port.state !== 'Suspended') throw new Error('Only an Active or Suspended port can be vacated.')
+  const next = commitPort(fat, port, 'Vacant', { customerId: null, legacyName: '' }, { by, reason, action: 'Vacate port' })
+  if (port.unitId) setUnitStatus(port.unitId, 'Disconnected')
+  return next
+}
+
+export function freePort(portId, reason = '', by = 'System') {
+  const { port, fat } = portCtx(portId)
+  if (!['Vacant', 'Reserved', 'Faulty'].includes(port.state)) throw new Error('Only a Vacant, Reserved or Faulty port can be freed.')
+  const unitId = port.unitId
+  const next = commitPort(fat, port, 'Free', CLEARED, { by, reason, action: 'Free port' })
+  if (unitId && port.state === 'Vacant') setUnitStatus(unitId, 'Passed')
+  return next
+}
+
+export function markPortFaulty(portId, reason = '', by = 'System') {
+  const { port, fat } = portCtx(portId)
+  if (!['Free', 'Reserved', 'Vacant'].includes(port.state)) throw new Error('Vacate an Active/Suspended port before marking it faulty.')
+  if (!String(reason).trim()) throw new Error('A reason is required to mark a port faulty.')
+  return commitPort(fat, port, 'Faulty', CLEARED, { by, reason, action: 'Mark port faulty' })
+}
+
+// Moves a reservation or service to another Free port on the same FAT.
+export function swapPort(fromPortId, toPortId, reason = '', by = 'System') {
+  const { port: from, fat } = portCtx(fromPortId)
+  const to = _fatPorts.find(p => p.id === toPortId)
+  if (!to || to.fatId !== from.fatId) throw new Error('The target port must be on the same FAT.')
+  if (to.state !== 'Free') throw new Error(`Target port ${to.portNo} is ${to.state}; pick a Free port.`)
+  if (!['Reserved', 'Active', 'Suspended'].includes(from.state)) throw new Error('Only a Reserved, Active or Suspended port can be swapped.')
+  if (!String(reason).trim()) throw new Error('A reason is required to swap a port.')
+  const moved = { unitId: from.unitId, customerId: from.customerId, leadId: from.leadId, legacyName: from.legacyName, reservedUntil: from.reservedUntil, dropLengthM: from.dropLengthM, ontSerial: from.ontSerial }
+  const at = nowIso()
+  setPort({ ...from, ...CLEARED, state: 'Free', history: [...from.history, { at, by, fromState: from.state, toState: 'Free', customerId: from.customerId, unitId: from.unitId, reason: `Swapped to port ${to.portNo}: ${reason}` }] })
+  setPort({ ...to, ...moved, state: from.state, history: [...to.history, { at, by, fromState: 'Free', toState: from.state, customerId: from.customerId, unitId: from.unitId, reason: `Swapped from port ${from.portNo}: ${reason}` }] })
+  notify()
+  logAudit({ action: 'Edit', module: 'FTTH', details: `Swapped FAT ${fat.code} port ${from.portNo} → ${to.portNo} (${reason})` })
+}
+
+// Rule V14: Reserved past reservedUntil → Free. Runs on every store read; it
+// deliberately does not notify (it is called while components render).
+export function expireReservations(now = Date.now()) {
+  const due = _fatPorts.filter(p => p.state === 'Reserved' && p.reservedUntil && Date.parse(p.reservedUntil) <= now)
+  if (!due.length) return 0
+  const at = new Date(now).toISOString()
+  const ids = new Set(due.map(p => p.id))
+  _fatPorts = _fatPorts.map(p => !ids.has(p.id) ? p : {
+    ...p, ...CLEARED, state: 'Free',
+    history: [...p.history, { at, by: 'System', fromState: 'Reserved', toState: 'Free', customerId: null, unitId: p.unitId, reason: 'Reservation expired (auto-release)' }],
+  })
+  due.forEach(p => logAudit({ action: 'Edit', module: 'FTTH', details: `Reservation expired: FAT ${getFat(p.fatId)?.code ?? p.fatId} port ${p.portNo} auto-released` }))
+  return due.length
+}
+
+// ── FAT seed (MUM0001, no audit entries) ─────────────────────────────────
+
+function seedFat(project, tower, shaftCode, floorCode, o) {
+  const shaft = getShafts(tower.id).find(s => s.code === shaftCode)
+  const floor = getFloors(tower.id).find(f => f.code === floorCode)
+  const seq = 1
+  const labels = fatLabels(project, tower, floor, shaft, seq)
+  const at = nowIso()
+  const fat = {
+    id: newId(), projectId: project.id, towerId: tower.id, shaftId: shaft.id, mountFloorId: floor.id, seq, ...labels,
+    servedFloorIds: [floor.id], splitterRatio: '1:16', splitterStage: 'S2', physicalPorts: 16, portCapacity: 16,
+    linkedPonPortId: o.ponPortId, linkedS1Label: o.s1Label,
+    geo: { lat: (tower.entryGeo?.lat ?? 19.1136) + Number(floorCode) * 0.000012, lng: (tower.entryGeo?.lng ?? 72.8697) + 0.00004 },
+    photoName: o.photo ? `fat-${labels.shortLabel}.jpg` : null,
+    labelVerified: !!o.verified, labelVerifiedAt: o.verified ? at : null,
+    powerReadings: o.dbm == null ? [] : [{ dbm: o.dbm, wavelengthNm: 1490, meter: 'EXFO PPM-352C', engineer: 'Field Team', at }],
+    status: o.status, repatchLog: [], legacyName: '', createdAt: at, updatedAt: at,
+  }
+  _fats = [..._fats, fat]
+  _fatPorts = [..._fatPorts, ...Array.from({ length: fat.portCapacity }, (_, i) => mkPort(fat.id, i + 1))]
+  applyCoverage(fat)
+  return fat
+}
+
+function seedFats() {
+  const project = _projects.find(p => p.code === 'MUM0001')
+  if (!project) return
+  const olt = hierarchyStore.getOLTs().find(o => o.name === 'OLT-MUM0001-01')
+  const pon = n => hierarchyStore.getPONPorts(olt?.id).find(p => p.portNumber === n)?.id ?? null
+  const [A, H1] = ['A', 'H1'].map(c => _towers.find(t => t.projectId === project.id && t.code === c))
+  const floors = Array.from({ length: 10 }, (_, i) => pad2(i + 1))
+
+  // Tower A — one Active FAT per floor; floor 07 reads ~3 dB worse than the rest.
+  floors.forEach((fc, i) => {
+    const n = i + 1
+    seedFat(project, A, 'S1', fc, {
+      ponPortId: pon(n <= 8 ? 1 : 2), s1Label: `SPL1-A-0${n <= 8 ? 1 : 2} out ${pad2(n)}`,
+      status: 'Active', photo: true, verified: n !== 4, dbm: n === 7 ? -19.4 : -15.2 - (n % 3) * 0.6,
+    })
+  })
+  // Tower H1 — Installed, no power reading yet (can't go Active: V12).
+  floors.forEach((fc, i) => {
+    const n = i + 1
+    seedFat(project, H1, n <= 5 ? 'S1' : 'S2', fc, {
+      ponPortId: pon(n <= 5 ? 3 : 4), s1Label: `SPL1-H1-0${n <= 5 ? 3 : 4} out ${pad2(n)}`,
+      status: 'Installed', photo: true, verified: false, dbm: null,
+    })
+  })
+
+  // Push Tower A floor 05 to ~85% used: extra Connected flats on that floor.
+  const aFloor05 = getFloors(A.id).find(f => f.code === '05')
+  const f05 = getUnits({ floorId: aFloor05.id }).sort((a, b) => a.code.localeCompare(b.code))
+  let connected05 = f05.filter(u => u.status === 'Connected').length
+  f05.forEach(u => { if (connected05 < 14 && u.status === 'Passed') { setUnitStatus(u.id, 'Connected'); connected05 += 1 } })
+
+  const customers = CUSTOMERS.filter(c => c.status === 'active' && /FTTH/i.test(c.plan ?? '')).slice(0, 20)
+  let custIdx = 0
+  let serial = 1
+  const seedStates = {} // portId → special state requests
+
+  _fats.filter(f => f.projectId === project.id).forEach(fat => {
+    const units = getUnits({ towerId: fat.towerId }).filter(u => u.coveringFatId === fat.id).sort((a, b) => a.code.localeCompare(b.code))
+    const ports = _fatPorts.filter(p => p.fatId === fat.id).sort((a, b) => a.portNo - b.portNo)
+    let slot = 0
+    units.forEach(u => {
+      if (!['Connected', 'Lead'].includes(u.status)) return
+      const port = ports[slot++]
+      const at = nowIso()
+      let next
+      if (u.status === 'Connected') {
+        const cust = customers[custIdx++]
+        next = {
+          ...port, state: 'Active', unitId: u.id, customerId: cust?.id ?? null, legacyName: cust ? '' : `Resident ${u.code}`,
+          dropLengthM: Math.min(35, (u.estDropLengthM ?? 15) + 2), ontSerial: `CLNT${String(serial++).padStart(6, '0')}`,
+        }
+      } else {
+        const expired = !seedStates.expiredDone
+        seedStates.expiredDone = true
+        next = { ...port, state: 'Reserved', unitId: u.id, reservedUntil: new Date(Date.now() + (expired ? -2 : 5) * 864e5).toISOString() }
+      }
+      next.history = [{ at, by: 'System', fromState: 'Free', toState: next.state, customerId: next.customerId, unitId: u.id, reason: 'Seeded' }]
+      _fatPorts = _fatPorts.map(p => p.id === next.id ? next : p)
+    })
+  })
+
+  const portOf = (towerCode, unitCode) => {
+    const t = _towers.find(x => x.code === towerCode && x.projectId === project.id)
+    const u = _units.find(x => x.towerId === t.id && x.code === unitCode)
+    return { u, p: _fatPorts.find(x => x.unitId === u?.id && x.state === 'Active') }
+  }
+  const patchPort = (p, patch, toState, reason) => {
+    const next = { ...p, ...patch, state: toState, history: [...p.history, { at: nowIso(), by: 'System', fromState: p.state, toState, customerId: p.customerId, unitId: p.unitId, reason }] }
+    _fatPorts = _fatPorts.map(x => x.id === p.id ? next : x)
+  }
+  // 2 Vacant, 1 Suspended (floor 05 FAT, so it reads ≥85% used), 1 Faulty.
+  const active05 = _fatPorts.filter(p => p.state === 'Active' && f05.some(u => u.id === p.unitId)).sort((a, b) => a.portNo - b.portNo)
+  if (active05[0]) { patchPort(active05[0], { customerId: null, legacyName: '' }, 'Vacant', 'Customer left, drop in place'); setUnitStatus(active05[0].unitId, 'Disconnected') }
+  if (active05[1]) patchPort(active05[1], {}, 'Suspended', 'Non-payment')
+  const vac2 = portOf('A', 'A-0201').p ?? _fatPorts.find(p => p.state === 'Active' && getUnit(p.unitId)?.floorId !== aFloor05.id)
+  if (vac2) { patchPort(vac2, { customerId: null, legacyName: '' }, 'Vacant', 'Customer moved out'); setUnitStatus(vac2.unitId, 'Disconnected') }
+  const fat08 = _fats.find(f => f.code === 'MUM0001-A-F08-S1-01')
+  const freeP = _fatPorts.filter(p => p.fatId === fat08.id && p.state === 'Free').pop()
+  if (freeP) patchPort(freeP, {}, 'Faulty', 'Dead port reported by field engineer')
+
+  // A couple of drops over the 35 m limit (flagged).
+  const longs = _fatPorts.filter(p => p.state === 'Active' && p.unitId).slice(4, 6)
+  longs.forEach((p, i) => {
+    const len = i === 0 ? 38 : 42
+    _fatPorts = _fatPorts.map(x => x.id === p.id ? { ...x, dropLengthM: len } : x)
+    _units = _units.map(u => u.id === p.unitId ? { ...u, estDropLengthM: len } : u)
+  })
+}
+
 // ── Seed ─────────────────────────────────────────────────────────────────
 // Seed rows bypass issueProjectCode/validation on purpose: codes are fixed
 // literals, and the per-city counters are bumped past them afterwards so a
@@ -787,6 +1368,7 @@ function initSeed() {
   })
 
   seedLocationTree()
+  seedFats()
 }
 
 initSeed()
