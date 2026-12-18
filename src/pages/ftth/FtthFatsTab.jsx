@@ -8,7 +8,7 @@ import { FormField, Input, Select, Textarea } from '../../components/ui/FormInpu
 import {
   subscribeFtth, getFtthSettings, getTowers, getTower, getFloors, getFloor, getShafts, getUnits, getUnit,
   getFats, getFat, getFatPorts, getFatPort, getFatUsage, getProjectFatSummary, getProjectPonPorts, describePonPort,
-  previewFatCode, saveFat, deleteFat, setFatStatus, relinkFatPon, addPowerReading, setFatLabelVerified, fatActiveBlockers, markVerified, isUnverified,
+  previewFatCode, saveFat, deleteFat, setFatStatus, relinkFatPon, addPowerReading, setFatLabelVerified, getFreeS1Outputs, getFatFeed, fatActiveBlockers, markVerified, isUnverified,
   reservePort, activatePort, suspendPort, resumePort, vacatePort, freePort, markPortFaulty, swapPort, isDropOverLimit,
   FAT_RATIOS, FAT_STAGES, FAT_PHYSICAL_PORTS, FAT_STATUSES, WAVELENGTHS_NM, USED_PORT_STATES,
 } from '../../data/ftthStore'
@@ -157,13 +157,18 @@ export function FatModal({ project, fat, isOpen, onClose, onSaved }) {
           </FormField>
         </div>
         <div className="grid grid-cols-2 gap-3">
-          <FormField label="Linked PON port" error={errors.linkedPonPortId} hint="Attribute only — never part of the FAT code">
-            <Select value={form.linkedPonPortId} onChange={e => set('linkedPonPortId', e.target.value)}>
-              <option value="">Not linked</option>
-              {ponPorts.map(p => <option key={p.id} value={p.id}>{p.label}</option>)}
-            </Select>
-          </FormField>
-          <FormField label="Linked S1 label"><Input value={form.linkedS1Label ?? ''} onChange={e => set('linkedS1Label', e.target.value)} placeholder="SPL1-SR-03 out 05" /></FormField>
+          {fat ? (
+            <FormField label="Fed by" hint="Managed in Network → Tree">
+              <p className="text-sm text-gray-700 py-2">{fat.linkedS1Label ? `${describePonPort(fat.linkedPonPortId)} · ${fat.linkedS1Label}` : 'Not connected to an S1'}</p>
+            </FormField>
+          ) : (
+            <FormField label="Connect to PON port" error={errors.linkedPonPortId} hint="Optional — uses the first free S1 output on that PON; otherwise connect in Network → Tree">
+              <Select value={form.linkedPonPortId} onChange={e => set('linkedPonPortId', e.target.value)}>
+                <option value="">Not connected</option>
+                {ponPorts.map(p => <option key={p.id} value={p.id}>{p.label}</option>)}
+              </Select>
+            </FormField>
+          )}
         </div>
         <div className="grid grid-cols-3 gap-3">
           <FormField label="Latitude"><Input type="number" step="any" value={form.geo.lat} onChange={e => set('geo', { ...form.geo, lat: e.target.value === '' ? '' : Number(e.target.value) })} /></FormField>
@@ -281,23 +286,29 @@ function PortActionModal({ action, port, fat, isOpen, onClose }) {
 
 // ── Other small modals ───────────────────────────────────────────────────
 function RelinkModal({ fat, isOpen, onClose }) {
-  const [pon, setPon] = useState('')
+  const [slot, setSlot] = useState('')
   const [reason, setReason] = useState('')
   const [error, setError] = useState('')
-  useEffect(() => { if (isOpen) { setPon(''); setReason(''); setError('') } }, [isOpen])
+  useEffect(() => { if (isOpen) { setSlot(''); setReason(''); setError('') } }, [isOpen])
   if (!fat) return null
-  const options = getProjectPonPorts(fat.projectId)
-  function submit() { try { relinkFatPon(fat.id, pon, reason, by()); onClose() } catch (e) { setError(e.message) } }
+  const options = getFreeS1Outputs(fat.projectId)
+  function submit() {
+    try {
+      const [s1Id, no] = slot.split(':')
+      relinkFatPon(fat.id, { s1Id, outputNo: Number(no) }, reason, by())
+      onClose()
+    } catch (e) { setError(e.message) }
+  }
   return (
-    <Modal isOpen={isOpen} onClose={onClose} title={`Re-link PON — ${fat.shortLabel}`} size="md"
-      footer={<><Button variant="secondary" size="sm" onClick={onClose}>Cancel</Button><Button size="sm" onClick={submit}>Re-link</Button></>}>
+    <Modal isOpen={isOpen} onClose={onClose} title={`Move to another S1 output — ${fat.shortLabel}`} size="md"
+      footer={<><Button variant="secondary" size="sm" onClick={onClose}>Cancel</Button><Button size="sm" onClick={submit}>Move</Button></>}>
       <div className="space-y-4">
         {error && <p className="text-sm text-red-600">{error}</p>}
-        <p className="text-sm text-gray-600">Currently on <b>{describePonPort(fat.linkedPonPortId) || 'no PON'}</b>. The FAT code, ports and customers do not change.</p>
-        <FormField label="New PON port" required>
-          <Select value={pon} onChange={e => setPon(e.target.value)}>
-            <option value="">Select…</option>
-            {options.filter(o => o.id !== fat.linkedPonPortId).map(o => <option key={o.id} value={o.id}>{o.label}</option>)}
+        <p className="text-sm text-gray-600">Currently fed by <b>{fat.linkedS1Label ? `${fat.linkedS1Label} (${describePonPort(fat.linkedPonPortId)})` : 'nothing'}</b>. The FAT code, ports and customers do not change.</p>
+        <FormField label="New S1 output" required>
+          <Select value={slot} onChange={e => setSlot(e.target.value)}>
+            <option value="">Select a free output…</option>
+            {options.map(o => <option key={`${o.s1Id}:${o.outputNo}`} value={`${o.s1Id}:${o.outputNo}`}>{o.label}</option>)}
           </Select>
         </FormField>
         <FormField label="Reason" required><Textarea rows={2} value={reason} onChange={e => setReason(e.target.value)} /></FormField>
@@ -522,12 +533,17 @@ export function FatDrawer({ fatId, canManage, onClose, onEdit, onDeleted }) {
           )}
         </Section>
 
-        <Section title="PON link" right={canManage && <Button size="sm" variant="secondary" icon={<Link2 size={12} />} onClick={() => setModal('relink')}>Re-link PON</Button>}>
-          <p className="text-sm text-gray-700">{describePonPort(fat.linkedPonPortId) || 'Not linked'}{fat.linkedS1Label ? ` · ${fat.linkedS1Label}` : ''}</p>
+        <Section title="PON link" right={canManage && <Button size="sm" variant="secondary" icon={<Link2 size={12} />} onClick={() => setModal('relink')}>Move to another S1 output</Button>}>
+          {(() => {
+            const feed = getFatFeed(fat.id)
+            return feed
+              ? <p className="text-sm text-gray-700">Fed by: <Link to={`/ftth/projects/${fat.projectId}/network?fat=${fat.id}`} className="text-brand-blue hover:underline">{feed.text}</Link></p>
+              : <p className="text-sm text-gray-700">Not connected to an S1 — <Link to={`/ftth/projects/${fat.projectId}/network?fat=${fat.id}`} className="text-brand-blue hover:underline">connect it in the Network tab</Link></p>
+          })()}
           {fat.repatchLog.length > 0 && (
             <ul className="space-y-1">
               {[...fat.repatchLog].reverse().map((r, i) => (
-                <li key={i} className="text-xs text-gray-600">{formatDateTime(r.at)} · {r.by}: {describePonPort(r.fromPon) || 'none'} → {describePonPort(r.toPon)} <span className="text-gray-400">— {r.reason}</span></li>
+                <li key={i} className="text-xs text-gray-600">{formatDateTime(r.at)} · {r.by}: {r.fromLabel || describePonPort(r.fromPon) || 'none'} → {r.toLabel || describePonPort(r.toPon)} <span className="text-gray-400">— {r.reason}</span></li>
               ))}
             </ul>
           )}
