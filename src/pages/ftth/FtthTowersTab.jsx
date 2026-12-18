@@ -11,8 +11,9 @@ import {
   getProjectCapacity, saveTower, deleteTower, generateFloors, previewGenerateFloors, saveShaft,
   previewGenerateUnits, generateUnits, saveUnit, getFat, getUnitPort, describePonPort,
   TOWER_TYPES, SHAFT_TYPES, DUCT_SIZES_MM, DUCT_USES, UNIT_TYPES, UNIT_STATUSES, UNIT_CODE_PATTERNS,
-  LIFECYCLE_STATUSES,
+  LIFECYCLE_STATUSES, markVerified, isUnverified,
 } from '../../data/ftthStore'
+import { getCurrentUser } from '../../data/sessionStore'
 import { useMicroPermission } from '../../data/rolesStore'
 
 const UNIT_CHIP = {
@@ -266,7 +267,13 @@ function UnitDrawer({ unitId, canEdit, onClose, projectId }) {
         <button onClick={onClose} className="w-8 h-8 flex items-center justify-center rounded-lg hover:bg-gray-100 text-gray-400"><X size={16} /></button>
       </div>
       <div className="p-5 space-y-4 flex-1 overflow-y-auto">
-        <Badge variant={STATUS_BADGE[unit.status]} dot>{unit.status}</Badge>
+        <div className="flex items-center gap-2 flex-wrap">
+          <Badge variant={STATUS_BADGE[unit.status]} dot>{unit.status}</Badge>
+          {isUnverified(unit) && <Badge variant="orange" size="sm">Unverified</Badge>}
+          {isUnverified(unit) && canEdit && (
+            <Button size="sm" variant="secondary" onClick={() => { try { markVerified('unit', unit.id, getCurrentUser()?.name ?? 'System'); setError('') } catch (e) { setError(e.message) } }}>Mark verified</Button>
+          )}
+        </div>
         <FormField label="Type">
           <Select value={type} disabled={!canEdit} onChange={e => setType(e.target.value)}>
             {UNIT_TYPES.map(t => <option key={t}>{t}</option>)}
@@ -450,6 +457,7 @@ function BulkPanel({ tower, canManage }) {
 export default function FtthTowersTab({ project }) {
   const canManage = useMicroPermission('FTTH', 'manageMasterData')
   const canEdit = useMicroPermission('FTTH', 'editProject')
+  const canImport = useMicroPermission('FTTH', 'importData')
 
   const [, tick] = useState(0)
   useEffect(() => subscribeFtth(() => tick(n => n + 1)), [])
@@ -498,7 +506,9 @@ export default function FtthTowersTab({ project }) {
       <div className="grid grid-cols-1 lg:grid-cols-[18rem_1fr] gap-5 items-start">
         <div className="space-y-3">
           {canManage && <Button size="sm" icon={<Plus size={13} />} onClick={() => setTowerModal({ open: true, tower: null })}>Add Tower</Button>}
-          {towers.length === 0 && <p className="text-sm text-gray-400 py-6">No towers yet.</p>}
+          {towers.length === 0 && (
+            <p className="text-sm text-gray-400 py-6">No towers yet.{canImport && <> <Link to={`/ftth/projects/${project.id}/import`} className="text-brand-blue hover:underline">Import towers &amp; units from Excel →</Link></>}</p>
+          )}
           {towers.map(t => {
             const sm = getTowerSummary(t.id)
             const active = selected?.id === t.id

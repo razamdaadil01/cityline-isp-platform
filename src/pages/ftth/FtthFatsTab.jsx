@@ -8,7 +8,7 @@ import { FormField, Input, Select, Textarea } from '../../components/ui/FormInpu
 import {
   subscribeFtth, getFtthSettings, getTowers, getTower, getFloors, getFloor, getShafts, getUnits, getUnit,
   getFats, getFat, getFatPorts, getFatPort, getFatUsage, getProjectFatSummary, getProjectPonPorts, describePonPort,
-  previewFatCode, saveFat, deleteFat, setFatStatus, relinkFatPon, addPowerReading, setFatLabelVerified, fatActiveBlockers,
+  previewFatCode, saveFat, deleteFat, setFatStatus, relinkFatPon, addPowerReading, setFatLabelVerified, fatActiveBlockers, markVerified, isUnverified,
   reservePort, activatePort, suspendPort, resumePort, vacatePort, freePort, markPortFaulty, swapPort, isDropOverLimit,
   FAT_RATIOS, FAT_STAGES, FAT_PHYSICAL_PORTS, FAT_STATUSES, WAVELENGTHS_NM, USED_PORT_STATES,
 } from '../../data/ftthStore'
@@ -390,6 +390,7 @@ function Section({ title, right, children }) {
 
 export function FatDrawer({ fatId, canManage, onClose, onEdit, onDeleted }) {
   const fat = getFat(fatId)
+  const canVerify = useMicroPermission('FTTH', 'editProject')
   const [portId, setPortId] = useState(null)
   const [action, setAction] = useState(null)
   const [modal, setModal] = useState('') // relink | reading | label
@@ -543,6 +544,17 @@ export function FatDrawer({ fatId, canManage, onClose, onEdit, onDeleted }) {
               <input type="checkbox" disabled={!canManage} checked={fat.labelVerified} onChange={e => run(() => setFatLabelVerified(fat.id, e.target.checked, by()))} />
               Label verified{fat.labelVerifiedAt ? ` · ${formatDateTime(fat.labelVerifiedAt)}` : ''}
             </label>
+            {fat.source === 'Import' && (
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="text-xs text-gray-500">Imported in batch {fat.importBatchId}</span>
+                {isUnverified(fat)
+                  ? <Badge variant="orange" size="sm">Unverified</Badge>
+                  : <Badge variant="green" size="sm">Verified{fat.verifiedBy ? ` by ${fat.verifiedBy}` : ''}</Badge>}
+                {isUnverified(fat) && canVerify && (
+                  <Button size="sm" variant="secondary" onClick={() => run(() => markVerified('fat', fat.id, by()))}>Mark verified</Button>
+                )}
+              </div>
+            )}
           </div>
         </Section>
 
@@ -589,6 +601,8 @@ export default function FtthFatsTab({ project }) {
   const [fShaft, setFShaft] = useState('')
   const [fStatus, setFStatus] = useState('')
   const [fUtil, setFUtil] = useState('')
+  const [unverifiedOnly, setUnverifiedOnly] = useState(params.get('unverified') === '1')
+  const canImport = useMicroPermission('FTTH', 'importData')
   const [search, setSearch] = useState('')
   const [fatModal, setFatModal] = useState({ open: false, fat: null })
   const openId = params.get('fat')
@@ -603,6 +617,7 @@ export default function FtthFatsTab({ project }) {
     if (fTower && f.towerId !== fTower) return false
     if (fShaft && f.shaftId !== fShaft) return false
     if (fStatus && f.status !== fStatus) return false
+    if (unverifiedOnly && !isUnverified(f)) return false
     const u = getFatUsage(f.id)
     if (fUtil === 'warn' && u.pct < settings.fatWarnPct) return false
     if (fUtil === 'full' && u.used < u.capacity) return false
@@ -639,6 +654,10 @@ export default function FtthFatsTab({ project }) {
         <div className="w-44"><Select value={fUtil} onChange={e => setFUtil(e.target.value)}>
           <option value="">Any utilisation</option><option value="warn">≥{settings.fatWarnPct}% used</option><option value="full">Full</option><option value="free">Has free ports</option>
         </Select></div>
+        <label className="flex items-center gap-2 text-sm text-gray-600 cursor-pointer select-none">
+          <input type="checkbox" checked={unverifiedOnly} onChange={e => setUnverifiedOnly(e.target.checked)} />
+          Unverified only
+        </label>
         <div className="flex-1" />
         {canManage && <Button size="sm" icon={<Plus size={14} />} onClick={() => setFatModal({ open: true, fat: null })}>Add FAT</Button>}
       </div>
@@ -653,7 +672,7 @@ export default function FtthFatsTab({ project }) {
             </thead>
             <tbody className="divide-y divide-surface-border">
               {rows.length === 0 ? (
-                <tr><td colSpan={8} className="px-4 py-12 text-center text-sm text-gray-400">{fats.length === 0 ? 'No FATs yet.' : 'No FATs match these filters.'}</td></tr>
+                <tr><td colSpan={8} className="px-4 py-12 text-center text-sm text-gray-400">{fats.length === 0 ? <>No FATs yet.{canImport && <> <Link to={`/ftth/projects/${project.id}/import`} className="text-brand-blue hover:underline">Import FATs from Excel →</Link></>}</> : 'No FATs match these filters.'}</td></tr>
               ) : rows.map(f => {
                 const u = getFatUsage(f.id)
                 const drops = getFatPorts(f.id).filter(p => USED_PORT_STATES.includes(p.state) && isDropOverLimit(p)).length
@@ -670,6 +689,7 @@ export default function FtthFatsTab({ project }) {
                       <div className="flex flex-wrap gap-1">
                         {drops > 0 && <Flag color="red">Drop &gt;{settings.maxDropLengthM}</Flag>}
                         {f.powerReadings.length === 0 && <Flag>No power reading</Flag>}
+                        {isUnverified(f) && <Flag>Unverified</Flag>}
                         {!f.labelVerified && <Flag>Label not verified</Flag>}
                       </div>
                     </td>
