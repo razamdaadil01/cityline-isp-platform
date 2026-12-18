@@ -67,6 +67,7 @@ export const FTTH_SETTINGS = {
   drumSizesM: [1000, 2000],
   floorHeightM: 3.2,
   wastageFlagPct: 10,
+  rackUnits: 42,
   power: {
     splitterLossDb: { '1:2': 3.7, '1:4': 7.3, '1:8': 10.5, '1:16': 13.7, '1:32': 17.1 },
     fibreDbPerKm1310: 0.40,
@@ -3380,6 +3381,39 @@ export function getIllCircuits(projectId) { return _circuits.filter(c => c.proje
 export function getIllCircuit(id) { return _circuits.find(c => c.id === id) ?? null }
 export function getUplinks(projectId) { return _uplinks.filter(u => u.projectId === projectId) }
 
+// ── POP rack placement (P3-2) ────────────────────────────────────────────
+// Keys: 'frame:<id>' | 'switch:<id>' | 'olt:<id>' | 'shelf:<projectId>'. rackU is the
+// bottom U of the device, rackHeightU how many U it fills. Missing keys are auto-placed
+// by the drawing; the seed below writes sensible positions for the demo projects.
+let _rack = {}
+export function getRackPlacement(key) { return _rack[key] ?? null }
+export function getRackPlacements() { return { ..._rack } }
+export function setRackPlacement(key, { rackU, rackHeightU }, by = 'System') {
+  const u = Number(rackU), h = Number(rackHeightU)
+  if (!(u >= 1) || !(h >= 1) || u + h - 1 > (_settings.rackUnits ?? 42)) throw new Error(`Rack position must fit inside ${_settings.rackUnits ?? 42}U.`)
+  _rack = { ..._rack, [key]: { rackU: u, rackHeightU: h } }
+  notify()
+  audit({ action: 'Edit', module: 'FTTH', details: `Rack position ${key} set to U${u} (${h}U) by ${by}` })
+}
+
+function seedRack() {
+  const total = _settings.rackUnits ?? 42
+  _projects.forEach(project => {
+    let cursor = total
+    const put = (key, h) => { const u = cursor - h + 1; if (u >= 1) { _rack[key] = { rackU: u, rackHeightU: h }; cursor = u - 1 } }
+    _frames.filter(f => f.projectId === project.id && f.kind === 'ODF' && f.location?.kind === 'POP').forEach(f => put(`frame:${f.id}`, Math.max(1, f.trays)))
+    if (_splitters.some(x => x.projectId === project.id && x.level === 'S1')) put(`shelf:${project.id}`, 1)
+    _frames.filter(f => f.projectId === project.id && (f.kind === 'IFMS' || f.kind === 'Entry')).forEach(f => put(`frame:${f.id}`, 1))
+    _switches.filter(sw => sw.projectId === project.id).forEach(sw => put(`switch:${sw.id}`, 1))
+    cursor = Math.min(cursor - 2, Math.round(total / 2))
+    const site = project.hierarchySiteId
+    if (site) {
+      const locIds = hierarchyStore.getLocations(site).map(l => l.id)
+      hierarchyStore.getOLTs().filter(o => locIds.includes(o.locationId)).forEach(o => put(`olt:${o.id}`, 2))
+    }
+  })
+}
+
 const illRiserOf = projectId => _cables.filter(c => c.projectId === projectId && c.type === 'ILL' && c.service === 'ILL' && c.shaftId && c.status !== 'Retired')
 const portLabel = (sw, no) => `${sw?.code ?? '?'} P${pad2(no)}`
 export const describeSwitchPort = ref => portLabel(getSwitch(ref?.switchId), ref?.no)
@@ -4553,6 +4587,7 @@ function initSeed() {
   seedFtthLeads()
   seedImportData()
   seedIll()
+  seedRack()
   seedDesignVersions()
   seedBom()
 }

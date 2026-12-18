@@ -145,7 +145,8 @@ function PonPath({ customer }) {
           <Button size="sm" variant="danger" disabled={!live} onClick={() => open('fault')}>Report fault</Button>
         </div>
       )}
-      {project && <p className="text-xs text-gray-400 mt-3">Managed in FTTH project <Link className="text-brand-blue hover:underline" to={`/ftth/projects/${project.id}`}>{project.code}</Link></p>}
+      {project && <p className="text-xs text-gray-400 mt-3">Managed in FTTH project <Link className="text-brand-blue hover:underline" to={`/ftth/projects/${project.id}`}>{project.code}</Link>
+        {' · '}<Link className="text-brand-blue hover:underline" to={`/ftth/projects/${project.id}/network?sub=riser&fat=${fat.id}`}>Show on riser</Link></p>}
 
       <ActionModal isOpen={modal === 'port'} onClose={close} title="Change port (same FAT)" confirmLabel="Change port" error={error}
         onSubmit={() => run(() => changeCustomerPort(customer, f.portId, f.reason, by()))}>

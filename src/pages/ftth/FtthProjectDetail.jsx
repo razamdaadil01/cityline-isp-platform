@@ -1,4 +1,5 @@
 import { useState, useEffect, Fragment } from 'react'
+import DrawingThumbnails from '../../components/ftth/drawings/DrawingThumbnails'
 import { useParams, useNavigate, Link } from 'react-router-dom'
 import { ArrowLeft, Pencil, ChevronRight, Check, FolderKanban, MapPin, Layers, Construction, FileSpreadsheet, BarChart2 } from 'lucide-react'
 import Button from '../../components/ui/Button'
@@ -280,6 +281,10 @@ export default function FtthProjectDetail() {
                 <h3 className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">Tower grid</h3>
                 <MiniGrid model={gridModel} />
                 <Link to={`/ftth/projects/${project.id}/tower-grid`} className="inline-block mt-2 text-xs text-brand-blue hover:underline">Open Tower Grid →</Link>
+              </div>
+              <div>
+                <h3 className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">Network drawings</h3>
+                <DrawingThumbnails project={project} />
               </div>
               <div>
                 <h3 className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">FAT usage</h3>
