@@ -1,18 +1,20 @@
 import { useState, useEffect } from 'react'
 import { useParams, useNavigate, Link } from 'react-router-dom'
-import { ArrowLeft, Pencil, ChevronRight, Check, FolderKanban, MapPin, Layers, Construction } from 'lucide-react'
+import { ArrowLeft, Pencil, Building, ChevronRight, Check, FolderKanban, MapPin, Layers, Construction } from 'lucide-react'
 import Button from '../../components/ui/Button'
 import Badge from '../../components/ui/Badge'
 import Modal from '../../components/ui/Modal'
 import { FormField, Textarea } from '../../components/ui/FormInputs'
 import {
   getFtthProject, subscribeFtth, setLifecycleStage, getCityName, LIFECYCLE_STAGES,
+  getTowers, getTowerSummary, getProjectCapacity,
 } from '../../data/ftthStore'
 import { getSiteProject } from '../../data/projectStore'
 import { getPOP } from '../../data/popStore'
 import hierarchyStore from '../../data/hierarchyStore'
 import { getCurrentUser } from '../../data/sessionStore'
 import { useMicroPermission } from '../../data/rolesStore'
+import FtthTowersTab from './FtthTowersTab'
 import { STAGE_BADGE, SERVICES_BADGE, formatDate, formatDateTime } from './ftthShared'
 
 const TABS = [
@@ -118,6 +120,8 @@ export default function FtthProjectDetail() {
     setStageNote('')
   }
 
+  const towers = getTowers(project.id)
+  const capacity = getProjectCapacity(project.id)
   const area = project.areaRef ?? {}
   const areaText = [area.locality, area.area, area.district, area.state].filter(Boolean).join(', ')
 
@@ -144,7 +148,7 @@ export default function FtthProjectDetail() {
               </div>
               <p className="text-sm text-gray-500">
                 {[project.developer, getCityName(project.cityCode)].filter(Boolean).join(' · ')}
-                {' · '}{(Number(project.totalHP) || 0).toLocaleString('en-IN')} homes passed
+                {' · '}{(capacity.hp > 0 ? capacity.hp : (Number(project.totalHP) || 0)).toLocaleString('en-IN')} homes passed
                 {project.rfsDate ? ` · RFS ${formatDate(project.rfsDate)}` : ''}
               </p>
             </div>
@@ -191,7 +195,8 @@ export default function FtthProjectDetail() {
                   <InfoRow label="Category">{project.category}</InfoRow>
                   <InfoRow label="Developer">{project.developer}</InfoRow>
                   <InfoRow label="Services">{project.services}</InfoRow>
-                  <InfoRow label="Total HP">{(Number(project.totalHP) || 0).toLocaleString('en-IN')}</InfoRow>
+                  <InfoRow label="Planned HP">{(Number(project.totalHP) || 0).toLocaleString('en-IN')}</InfoRow>
+                  <InfoRow label="Actual HP (units)">{capacity.hp.toLocaleString('en-IN')}</InfoRow>
                   <InfoRow label="RFS date">{project.rfsDate ? formatDate(project.rfsDate) : ''}</InfoRow>
                   <InfoRow label="Legacy name">{project.legacyName}</InfoRow>
                   <InfoRow label="Notes">{project.notes}</InfoRow>
@@ -208,6 +213,33 @@ export default function FtthProjectDetail() {
             </div>
 
             <div className="space-y-6">
+              <div>
+                <h3 className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">Location tree</h3>
+                <div className="rounded-lg border border-surface-border divide-y divide-surface-border">
+                  {towers.length === 0 ? (
+                    <p className="px-5 py-3 text-sm text-gray-400">No towers defined yet.</p>
+                  ) : towers.map(t => {
+                    const sm = getTowerSummary(t.id)
+                    return (
+                      <div key={t.id} className="px-5 py-2.5 flex items-center justify-between gap-3 text-sm">
+                        <span className="flex items-center gap-2 min-w-0">
+                          <Building size={14} className="text-gray-400 shrink-0" />
+                          <span className="font-mono text-xs font-semibold text-gray-700">{t.code}</span>
+                          <span className="text-gray-700 truncate">{t.name}</span>
+                        </span>
+                        <span className="text-xs text-gray-500 whitespace-nowrap">
+                          {sm.floorCount} floors · {sm.unitCount} units · {sm.shaftCount} shafts
+                        </span>
+                      </div>
+                    )
+                  })}
+                  <div className="px-5 py-2.5">
+                    <Link to={`/ftth/projects/${project.id}/towers-units`} className="text-xs text-brand-blue hover:underline">
+                      Open Towers &amp; Units →
+                    </Link>
+                  </div>
+                </div>
+              </div>
               <div>
                 <h3 className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">Links</h3>
                 <div className="flex flex-wrap gap-2">
@@ -235,7 +267,7 @@ export default function FtthProjectDetail() {
             </div>
           </div>
         )}
-        {activeSlug === 'towers-units' && <ComingNext title="Towers, floors and units" />}
+        {activeSlug === 'towers-units' && <FtthTowersTab project={project} />}
         {activeSlug === 'fats-ports' && <ComingNext title="FAT boxes and ports" />}
         {activeSlug === 'network' && <ComingNext title="OLT, PON and splitter network" />}
         {activeSlug === 'documents' && <ComingNext title="Project documents" />}
