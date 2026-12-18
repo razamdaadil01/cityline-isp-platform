@@ -5,10 +5,12 @@ import Button from '../../components/ui/Button'
 import Badge from '../../components/ui/Badge'
 import { Select } from '../../components/ui/FormInputs'
 import {
-  getFtthProjects, subscribeFtth, getFtthCityCodes, getProjectCapacity, getCityName,
+  getFtthProjects, subscribeFtth, getFtthCityCodes, getProjectCapacity, getProjectFatSummary, getCityName,
   PROJECT_CATEGORIES, SERVICES_OFFERED, LIFECYCLE_STAGES, LIVE_STAGES,
 } from '../../data/ftthStore'
 import { useMicroPermission } from '../../data/rolesStore'
+import { useSession } from '../../data/sessionStore'
+import { visibleProjects, ftthScopeMode } from '../../utils/ftthAccess'
 import { STAGE_BADGE, SERVICES_BADGE, formatDate } from './ftthShared'
 
 function Kpi({ label, value, icon: Icon, color }) {
@@ -33,7 +35,10 @@ export default function FtthProjects() {
   // Location-tree changes don't replace the projects array, so re-read on every store change.
   const [tick, setTick] = useState(0)
   useEffect(() => subscribeFtth(() => setTick(n => n + 1)), [])
-  const projects = useMemo(() => getFtthProjects(), [tick]) // eslint-disable-line react-hooks/exhaustive-deps
+  // Scope (spec §7.4): all projects / only the user's team projects / RFS-and-later for sales.
+  const user = useSession()
+  const scopeMode = ftthScopeMode()
+  const projects = useMemo(() => visibleProjects(getFtthProjects()), [tick, user?.id, scopeMode]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Actual HP = units in the location tree; falls back to the planned figure until towers exist.
   const hpOf = p => {
@@ -144,7 +149,7 @@ export default function FtthProjects() {
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b border-surface-border bg-gray-50/60">
-                {['Code', 'Project', 'City', 'Category', 'Services', 'Lifecycle', 'HP', 'RFS Date', 'Updated'].map(h => (
+                {['Code', 'Project', 'City', 'Category', 'Services', 'Lifecycle', 'HP', ...(scopeMode === 'rfs' ? ['Free ports'] : []), 'RFS Date', 'Updated'].map(h => (
                   <th key={h} className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wide whitespace-nowrap">{h}</th>
                 ))}
               </tr>
@@ -152,9 +157,9 @@ export default function FtthProjects() {
             <tbody className="divide-y divide-surface-border">
               {filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="px-4 py-14 text-center text-sm text-gray-400">
+                  <td colSpan={10} className="px-4 py-14 text-center text-sm text-gray-400">
                     <Building2 size={32} className="mx-auto mb-2 text-gray-200" />
-                    {projects.length === 0 ? 'No FTTH projects yet.' : 'No projects match these filters.'}
+                    {projects.length === 0 ? (scopeMode === 'all' ? 'No FTTH projects yet.' : 'No FTTH projects are assigned to you yet.') : 'No projects match these filters.'}
                   </td>
                 </tr>
               ) : filtered.map(p => (
@@ -171,6 +176,7 @@ export default function FtthProjects() {
                   <td className="px-4 py-3"><Badge variant={SERVICES_BADGE[p.services] ?? 'gray'} size="sm">{p.services}</Badge></td>
                   <td className="px-4 py-3"><Badge variant={STAGE_BADGE[p.lifecycleStage] ?? 'gray'} dot size="sm">{p.lifecycleStage}</Badge></td>
                   <td className="px-4 py-3 text-gray-700 text-xs" title={`Planned HP: ${(Number(p.totalHP) || 0).toLocaleString('en-IN')}`}>{hpOf(p).toLocaleString('en-IN')}</td>
+                  {scopeMode === 'rfs' && <td className="px-4 py-3 text-gray-700 text-xs">{getProjectFatSummary(p.id).free.toLocaleString('en-IN')}</td>}
                   <td className="px-4 py-3 text-gray-600 text-xs whitespace-nowrap">{formatDate(p.rfsDate)}</td>
                   <td className="px-4 py-3 text-gray-500 text-xs whitespace-nowrap">{formatDate(p.updatedAt)}</td>
                 </tr>

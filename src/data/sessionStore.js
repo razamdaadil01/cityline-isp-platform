@@ -38,6 +38,15 @@ export function login(email, password) {
   return true
 }
 
+// Demo "view as" switch (FTTH role-matrix walkthrough): changes the signed-in
+// user without a password — same demo-grade trust model as the rest of this file.
+export function switchUser(userId) {
+  if (!getUsers().some(u => u.id === userId)) return false
+  _currentUserId = userId
+  notify()
+  return true
+}
+
 export function logout() {
   _currentUserId = null
   notify()

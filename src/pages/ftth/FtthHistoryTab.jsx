@@ -4,6 +4,7 @@ import { Select } from '../../components/ui/FormInputs'
 import { subscribeFtth, getDesignVersions, diffDesignVersions, DIFF_GROUPS } from '../../data/ftthStore'
 import { formatDateTime } from './ftthShared'
 import { VERSION_BADGE } from './FtthDesignUi'
+import { ProjectAuditSection } from '../../components/ftth/AuditTrail'
 
 const MARK = { added: ['+', 'text-emerald-600'], removed: ['−', 'text-red-600'], changed: ['~', 'text-amber-600'] }
 
@@ -81,6 +82,8 @@ export default function FtthHistoryTab({ project }) {
           ))}
         </div>
       </section>
+
+      <ProjectAuditSection project={project} />
 
       <section>
         <h3 className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">Stage history</h3>

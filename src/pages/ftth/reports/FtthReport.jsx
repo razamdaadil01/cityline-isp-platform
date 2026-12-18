@@ -1,4 +1,5 @@
 import { useState, useMemo, Fragment } from 'react'
+import { visibleProjects } from '../../../utils/ftthAccess'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { ArrowLeft, Download, Copy, RefreshCw, ChevronRight, ChevronDown, ArrowUp, ArrowDown, Search, FileX2, Wrench } from 'lucide-react'
 import Button from '../../../components/ui/Button'
@@ -35,7 +36,7 @@ export default function FtthReport() {
   const canSales = useMicroPermission('FTTH', 'reportsSales')
   const canView = canViewReport(slug, { all: canAll, sales: canSales })
 
-  const projects = getFtthProjects()
+  const projects = visibleProjects(getFtthProjects())
   const [projectIds, setProjectIds] = useState(() => (params.get('project') ? [params.get('project')] : []))
   const [towerId, setTowerId] = useState('')
   const [from, setFrom] = useState('')

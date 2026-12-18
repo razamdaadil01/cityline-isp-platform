@@ -1,4 +1,6 @@
 import { useState, useEffect } from 'react'
+import { assertFtthPerm } from '../../utils/ftthAccess'
+import { AuditHistoryLink } from '../../components/ftth/AuditTrail'
 import { Link } from 'react-router-dom'
 import { Plus } from 'lucide-react'
 import Button from '../../components/ui/Button'
@@ -134,7 +136,7 @@ export default function FtthIllTab({ project }) {
   const circuits = getIllCircuits(project.id)
   const div = getUplinkDiversity(project.id)
   const custName = c => (c.customerId ? (getAllCustomers().find(x => x.id === c.customerId)?.name ?? c.customerId) : c.leadId ? `Lead ${c.leadId}` : '—')
-  const run = fn => { try { setError(''); fn() } catch (e) { setError(e.message) } }
+  const run = fn => { if (!assertFtthPerm('design', 'change ILL circuits')) return; try { setError(''); fn() } catch (e) { setError(e.message) } }
   const th = 'px-3 py-2 text-left text-xs font-semibold text-gray-500 uppercase tracking-wide whitespace-nowrap'
 
   return (
@@ -158,7 +160,7 @@ export default function FtthIllTab({ project }) {
             {circuits.length === 0 && <tr><td colSpan={12} className="px-4 py-8 text-center text-sm text-gray-400">No ILL circuits yet.</td></tr>}
             {circuits.map(c => (
               <tr key={c.id}>
-                <td className="px-3 py-2 font-mono text-xs font-semibold text-brand-blue">{c.code}</td>
+                <td className="px-3 py-2 font-mono text-xs font-semibold text-brand-blue">{c.code} <AuditHistoryLink objectType="Circuit" objectId={c.id} label={c.code} className="ml-1 font-sans font-normal" /></td>
                 <td className="px-3 py-2 text-gray-700">{custName(c)}</td>
                 <td className="px-3 py-2">{c.bandwidthMbps}</td>
                 <td className="px-3 py-2">{c.vlan}</td>

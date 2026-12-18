@@ -6,7 +6,7 @@
 // actually gate on it.
 
 import { useState, useEffect } from 'react'
-import { getCurrentUser as getSessionUser } from './sessionStore'
+import { getCurrentUser as getSessionUser, subscribeSession } from './sessionStore'
 
 // 'Technicians' gates TechnicianDashboard.jsx (/technicians) — added here
 // rather than reusing an existing module so it can be granted/revoked
@@ -243,22 +243,28 @@ export const MODULE_MICRO_PERMISSIONS = {
     { key: 'cancelTask',        label: 'Cancel task' },
     { key: 'myTasksOnly',       label: 'My tasks only' },
   ],
-  // FTTH Projects module (src/data/ftthStore.js). Granted to Super Admin and
-  // Admin only — every other role's buildMicroPerms(false) base leaves these off.
+  // FTTH Projects module (src/data/ftthStore.js). Super Admin / Admin get all
+  // of these via buildMicroPerms(true); every other role gets only what
+  // FTTH_ROLE_PRESETS (below) lists for it — one name per action.
   FTTH: [
-    { key: 'viewProjects',     label: 'View FTTH projects' },
-    { key: 'createProject',    label: 'Create FTTH project' },
-    { key: 'editProject',      label: 'Edit FTTH project' },
-    { key: 'manageMasterData', label: 'Manage master data' },
-    { key: 'manageFat',        label: 'Manage FAT boxes & ports' },
-    { key: 'design',           label: 'Edit network design (OLT / PON / splitters)' },
-    { key: 'approveDesign',    label: 'Approve design' },
-    { key: 'stores',           label: 'Record BoM material issues & returns (stores)' },
-    { key: 'approve',          label: 'Approve design versions & override V3 (project head)' },
-    { key: 'setRfs',           label: 'Set RFS' },
-    { key: 'importData',       label: 'Import data' },
-    { key: 'reports',          label: 'View FTTH reports (all 10)' },
-    { key: 'reportsSales',     label: 'View FTTH reports 1 & 4 only (sales)' },
+    { key: 'viewProjects',      label: 'View FTTH projects (scope: see viewAllProjects)' },
+    { key: 'viewAllProjects',   label: 'View all projects (otherwise only assigned projects)' },
+    { key: 'viewNetworkDetail', label: 'View network detail (Network, Validation, BoM tabs, paths)' },
+    { key: 'createProject',     label: 'Create FTTH project' },
+    { key: 'editProject',       label: 'Edit FTTH project & project team' },
+    { key: 'manageMasterData',  label: 'Manage master data' },
+    { key: 'manageFat',         label: 'Manage FAT boxes & ports' },
+    { key: 'design',            label: 'Edit network design (towers, OLT / PON, splitters, cores)' },
+    { key: 'approve',           label: 'Approve design versions, RFS & change requests; override V3 (project head)' },
+    { key: 'setRfs',            label: 'Set RFS' },
+    { key: 'install',           label: 'Installation: install details, ONT serial, power reading, photos, port swap' },
+    { key: 'faultOps',          label: 'Fault operations: fault closure, root cause, core swap to spare' },
+    { key: 'noc',               label: 'NOC: incidents, PON / OLT status, NMS data' },
+    { key: 'stores',            label: 'Record BoM material issues & returns (stores)' },
+    { key: 'importData',        label: 'Bulk import data' },
+    { key: 'manageSettings',    label: 'Manage FTTH settings (caps, losses, timers)' },
+    { key: 'reports',           label: 'View FTTH reports (all 10)' },
+    { key: 'reportsSales',      label: 'View FTTH reports 1 & 4 only (sales)' },
   ],
 }
 
@@ -299,6 +305,31 @@ export function buildMicroPerms(defaultVal = false) {
 // that tab started reading straight from this store and surfaced them.
 // Trimmed back to the original 6 here; add roles going forward via the
 // tab's own Add Role flow instead of editing this array directly.
+// ── FTTH role matrix (spec §7.4) — the ONE place role → FTTH keys is mapped ──
+// Super Admin / Admin are not listed: they get every key from
+// buildMicroPerms(true). Roles listed here have the keys ticked on top of an
+// otherwise-empty base, shown in Settings → Roles & Permissions → FTTH.
+// Scope notes (enforced in src/utils/ftthAccess.js): without `viewAllProjects`
+// a user sees only projects whose `team` lists them; a role that has only
+// `reportsSales` and no `viewNetworkDetail` (Sales) sees RFS-and-later projects
+// without any network columns.
+const PLANNER_KEYS = ['viewProjects', 'viewNetworkDetail', 'createProject', 'editProject', 'manageMasterData', 'manageFat', 'design', 'importData', 'reports']
+export const FTTH_ROLE_PRESETS = {
+  'Sales Executive':   ['viewProjects', 'reportsSales'],
+  'Planner':           PLANNER_KEYS,
+  'Project Head':      [...PLANNER_KEYS, 'approve', 'setRfs', 'viewAllProjects'],
+  'Field Engineer':    ['viewProjects', 'install'],            // Installation engineer
+  'Support Agent':     ['viewProjects', 'viewNetworkDetail', 'faultOps'], // Support engineer
+  'NOC Engineer':      ['viewProjects', 'viewAllProjects', 'viewNetworkDetail', 'noc', 'reports'],
+  'Stores':            ['viewProjects', 'viewAllProjects', 'stores'],
+}
+
+function ftthOnlyRole(id, name, description, color) {
+  const permissions = buildPerms(false)
+  permissions['Dashboard']['View'] = true
+  return { id, name, description, usersCount: 1, color, permissions, microPermissions: buildMicroPerms(false) }
+}
+
 const SEED = [
   {
     id: 1,
@@ -567,6 +598,18 @@ const SEED = [
   },
 ]
 
+SEED.push(
+  ftthOnlyRole(7,  'Sales Executive', 'FTTH: feasibility, RFS projects and free port counts (no network detail)', 'green'),
+  ftthOnlyRole(8,  'Planner',         'FTTH: plans assigned projects — towers, designs, FATs, splitters, cores (cannot approve)', 'blue'),
+  ftthOnlyRole(9,  'Project Head',    'FTTH: all projects; approves designs, RFS and change requests', 'navy'),
+  ftthOnlyRole(10, 'NOC Engineer',    'FTTH: all network views and NMS data; incidents, PON / OLT status', 'cyan'),
+  ftthOnlyRole(11, 'Stores',          'FTTH: inventory & BoM; stock receipt, issue and returns', 'orange'),
+)
+for (const r of SEED) {
+  const keys = FTTH_ROLE_PRESETS[r.name]
+  if (keys) keys.forEach(k => { r.microPermissions.FTTH[k] = true })
+}
+
 let _roles = [...SEED]
 const _listeners = []
 
@@ -622,6 +665,11 @@ const SLUG_TO_ROLE_NAME = {
   support: 'Support Agent',
   engineer: 'Field Engineer',
   readonly: 'Read Only',
+  ftth_sales: 'Sales Executive',
+  ftth_planner: 'Planner',
+  ftth_head: 'Project Head',
+  ftth_noc: 'NOC Engineer',
+  ftth_stores: 'Stores',
 }
 
 // Resolves through sessionStore.js's demo-grade session (see that file's
@@ -644,7 +692,10 @@ export function getCurrentUserRole() {
 // page reload to show or hide itself.
 export function usePermission(module, action) {
   const [, forceRerender] = useState(0)
-  useEffect(() => subscribeRoles(() => forceRerender(n => n + 1)), [])
+  useEffect(() => {
+    const a = subscribeRoles(() => forceRerender(n => n + 1)), b = subscribeSession(() => forceRerender(n => n + 1))
+    return () => { a(); b() }
+  }, [])
   return hasPermission(getCurrentUserRole(), module, action)
 }
 
@@ -654,6 +705,9 @@ export function usePermission(module, action) {
 // Projects, Technicians so far).
 export function useMicroPermission(module, key) {
   const [, forceRerender] = useState(0)
-  useEffect(() => subscribeRoles(() => forceRerender(n => n + 1)), [])
+  useEffect(() => {
+    const a = subscribeRoles(() => forceRerender(n => n + 1)), b = subscribeSession(() => forceRerender(n => n + 1))
+    return () => { a(); b() }
+  }, [])
   return hasMicroPermission(getCurrentUserRole(), module, key)
 }

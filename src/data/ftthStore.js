@@ -18,7 +18,8 @@
 //   * get / save / subscribe, immutable row replacement, logAudit on every
 //     change (module 'FTTH').
 
-import { logAudit } from './auditLogStore'
+import { logAudit, diffObjects } from './auditLogStore'
+import { getCurrentUser } from './sessionStore'
 import hierarchyStore from './hierarchyStore'
 import { CUSTOMERS, getAllCustomers, updateCustomer } from './customersData'
 import { getLeads, saveLead } from './leadsStore'
@@ -102,9 +103,132 @@ function daysFromNow(n) {
 }
 const nowIso = () => new Date().toISOString()
 
-// Batch import mutes per-row audit entries and writes one entry per batch.
+// Batch import mutes per-row audit entries; the accumulated change is written
+// once per chunk via flushAudit(…, 'Import') instead.
 let _muteAudit = false
-const audit = e => { if (!_muteAudit) logAudit(e) }
+// Seed code mutates the stores directly; nothing is logged while it runs.
+let _seeding = true
+// Default audit source for rows written by mutators ('Screen' = UI call);
+// importers / lazy expiry pass their own source explicitly.
+const AUDIT_IGNORE = ['history', 'updatedAt', 'stageHistory', 'snapshot', 'diffFromPrev', 'designVersions', 'boms']
+
+// Shadow snapshot of every audited collection (id → record reference). Each
+// audit() call diffs the live collections against it, so ONE central place
+// turns every mutator's state change into field-level old/new rows — no
+// mutator can forget to record what it changed.
+let _shadow = null
+const projectSummary = p => ({
+  ...p,
+  designVersions: (p.designVersions ?? []).map(v => `v${v.no}:${v.status}`).join(', '),
+  boms: (p.boms ?? []).map(b => `${b.id}:${b.status}`).join(', '),
+})
+function auditCollections() {
+  const fatCode = id => _fats.find(f => f.id === id)?.code ?? id
+  const cableCode = id => _cables.find(c => c.id === id)?.code ?? id
+  const towerProject = id => _towers.find(t => t.id === id)?.projectId ?? null
+  const nm = o => o.code ?? o.label ?? o.name ?? o.id
+  return [
+    { type: 'Project',  list: _projects,  code: p => p.code,  project: p => p.id },
+    { type: 'Tower',    list: _towers,    code: nm,           project: o => o.projectId },
+    { type: 'Floor',    list: _floors,    code: o => `${_towers.find(t => t.id === o.towerId)?.code ?? ''} ${o.code}`.trim(), project: o => towerProject(o.towerId) },
+    { type: 'Shaft',    list: _shafts,    code: nm,           project: o => towerProject(o.towerId) },
+    { type: 'Unit',     list: _units,     code: o => `${_towers.find(t => t.id === o.towerId)?.code ?? ''} ${o.code}`.trim(), project: o => o.projectId ?? towerProject(o.towerId) },
+    { type: 'FAT',      list: _fats,      code: nm,           project: o => o.projectId },
+    { type: 'Port',     list: _fatPorts,  code: o => `${fatCode(o.fatId)} P${o.portNo}`, project: o => _fats.find(f => f.id === o.fatId)?.projectId ?? null },
+    { type: 'Splitter', list: _splitters, code: nm,           project: o => o.projectId ?? _fats.find(f => f.id === o.fatId)?.projectId ?? null },
+    { type: 'Frame',    list: _frames,    code: nm,           project: o => o.projectId },
+    { type: 'Cable',    list: _cables,    code: nm,           project: o => o.projectId },
+    { type: 'Core',     list: _cores,     code: o => `${cableCode(o.cableId)} #${o.no}`, project: o => _cables.find(c => c.id === o.cableId)?.projectId ?? null },
+    { type: 'Duct',     list: _ducts,     code: nm,           project: o => o.projectId },
+    { type: 'Circuit',  list: _circuits,  code: nm,           project: o => o.projectId },
+    { type: 'Settings', list: [{ id: 'ftth-settings', code: 'FTTH settings', ..._settings }], code: () => 'FTTH settings', project: () => null },
+  ]
+}
+function syncShadow() {
+  _shadow = {}
+  for (const c of auditCollections()) _shadow[c.type] = new Map(c.list.map(o => [o.id, o]))
+}
+const keyFields = (o, kind) => Object.entries(o)
+  .filter(([k, v]) => !AUDIT_IGNORE.includes(k) && k !== 'id' && v !== null && v !== '' && typeof v !== 'object')
+  .slice(0, 8).map(([k, v]) => (kind === 'new' ? { field: k, old: '—', new: String(v) } : { field: k, old: String(v), new: '—' }))
+
+// Diff live collections against the shadow → audit rows (one per changed
+// object; more than 3 objects of one type & kind collapse into one summary row).
+function diffRows() {
+  const rows = []
+  for (const c of auditCollections()) {
+    const before = _shadow?.[c.type] ?? new Map()
+    const now = new Map(c.list.map(o => [o.id, o]))
+    const group = { added: [], removed: [], edited: [] }
+    for (const [id, o] of now) {
+      const prev = before.get(id)
+      if (!prev) group.added.push(o)
+      else if (prev !== o) group.edited.push([prev, o])
+    }
+    for (const [id, o] of before) if (!now.has(id)) group.removed.push(o)
+    const mk = (action, o, changes, typeOverride) => ({ action, objectType: typeOverride ?? c.type, objectId: o.id, objectCode: c.code(o), changes, projectId: c.project(o) ?? null })
+    const grouped = (action, objs, changesFor) => {
+      if (objs.length <= 3) { objs.forEach(o => { const ch = changesFor(o); if (ch.length || action !== 'Edit') rows.push(mk(action, Array.isArray(o) ? o[1] : o, ch)) }); return }
+      const first = Array.isArray(objs[0]) ? objs[0][1] : objs[0]
+      let changes = [{ field: 'count', old: '—', new: `${objs.length} ${c.type.toLowerCase()}(s)` }]
+      if (action === 'Edit') {
+        const tally = new Map()
+        objs.forEach(o => changesFor(o).forEach(ch => { const k = `${ch.field}|${ch.old}|${ch.new}`; tally.set(k, { ...ch, n: (tally.get(k)?.n ?? 0) + 1 }) }))
+        changes = [...tally.values()].slice(0, 10).map(t => ({ field: `${t.field} ×${t.n}`, old: t.old, new: t.new }))
+      }
+      if (changes.length) rows.push({ action, objectType: c.type, objectId: first.id, objectCode: `${objs.length} ${c.type.toLowerCase()}s`, changes, projectId: c.project(first) ?? null })
+    }
+    grouped('Create', group.added, o => keyFields(o, 'new'))
+    grouped('Delete', group.removed, o => keyFields(o, 'old'))
+    const prep = c.type === 'Project' ? projectSummary : o => o
+    grouped('Edit', group.edited, ([a, b]) => diffObjects(prep(a), prep(b), { ignore: AUDIT_IGNORE.filter(k => c.type === 'Project' ? !['designVersions', 'boms'].includes(k) : true) }))
+  }
+  // Project design-version / BoM changes are typed separately from the project record.
+  return rows.flatMap(r => {
+    if (r.objectType !== 'Project' || r.action !== 'Edit') return [r]
+    const own = r.changes.filter(ch => !/^(designVersions|boms)/.test(ch.field))
+    const dv = r.changes.filter(ch => ch.field.startsWith('designVersions'))
+    const bm = r.changes.filter(ch => ch.field.startsWith('boms'))
+    return [
+      ...(own.length ? [{ ...r, changes: own }] : []),
+      ...(dv.length ? [{ ...r, objectType: 'DesignVersion', changes: dv }] : []),
+      ...(bm.length ? [{ ...r, objectType: 'BoM', changes: bm }] : []),
+    ]
+  })
+}
+
+// Writes the rows for everything that changed since the last flush. `e` is the
+// mutator's own audit payload (details/action/module); if the diff finds
+// nothing (e.g. a pure side-effect action) the payload is logged as given.
+function flushAudit(e, { onlyIfChanges = false } = {}) {
+  if (_seeding) return
+  const rows = diffRows()
+  syncShadow()
+  const source = e.source ?? 'Screen'
+  const user = e.user ?? getCurrentUser()?.email
+  if (!rows.length) { if (!onlyIfChanges) logAudit({ ...e, user, source }); return }
+  rows.forEach(r => {
+    const keep = ['Create', 'Edit', 'Delete'].includes(e.action) || !e.action
+    const single = rows.length === 1
+    const base = e.details || `${r.action} ${r.objectType} ${r.objectCode}`
+    logAudit({
+      ...e, user, source, ...r,
+      action: keep ? r.action : e.action,
+      module: e.module ?? 'FTTH',
+      details: single ? base : `${base} — ${r.objectType} ${r.objectCode}`,
+    })
+  })
+}
+const audit = e => { if (!_muteAudit) flushAudit(e) }
+// Mutators that change state but never call audit() are still caught: the
+// microtask runs after the mutator returns; if audit() already ran there is
+// no diff left and nothing is written.
+let _flushQueued = false
+function queueAuditSweep() {
+  if (_flushQueued || _seeding) return
+  _flushQueued = true
+  queueMicrotask(() => { _flushQueued = false; if (!_muteAudit) flushAudit({ action: 'Edit', module: 'FTTH', source: 'Screen' }, { onlyIfChanges: true }) })
+}
 
 // ── State ────────────────────────────────────────────────────────────────
 
@@ -125,6 +249,7 @@ let _fatPorts = []
 const _listeners = []
 
 function notify() {
+  queueAuditSweep()
   const snap = [..._projects]
   _listeners.forEach(fn => fn(snap))
 }
@@ -287,6 +412,19 @@ export function saveFtthProject(project, by = 'System') {
     details: `${existing ? 'Updated' : 'Created'} FTTH project ${saved.name} (${saved.code})`,
   })
   return saved
+}
+
+// Project team — [{ userId, name, role }]. Edited from the Overview "Project team"
+// card (permission editProject); drives list / map / report scoping.
+export function getProjectTeam(projectId) { return getFtthProject(projectId)?.team ?? [] }
+export function setProjectTeam(projectId, team) {
+  const project = getFtthProject(projectId)
+  if (!project) throw new Error('Project not found.')
+  const clean = team.filter(t => t.name || t.userId).map(t => ({ userId: t.userId ?? null, name: t.name ?? '', role: t.role ?? 'Planner' }))
+  _projects = _projects.map(p => (p.id === projectId ? { ...p, team: clean, updatedAt: nowIso() } : p))
+  notify()
+  audit({ action: 'Edit', module: 'FTTH', details: `Project team of ${project.code} updated (${clean.length} member${clean.length === 1 ? '' : 's'})` })
+  return clean
 }
 
 // Moves a project to any valid stage (forward or back) and records it.
@@ -1201,6 +1339,8 @@ export function expireReservations(now = Date.now()) {
   const due = _fatPorts.filter(p => p.state === 'Reserved' && p.reservedUntil && Date.parse(p.reservedUntil) <= now)
   // A Vacant port is released after vacantDropDays (lazy check, no timers).
   const stale = _fatPorts.filter(p => p.state === 'Vacant' && p.vacatedAt && Date.parse(p.vacatedAt) <= now - _settings.vacantDropDays * 864e5)
+  // Anything still un-audited belongs to whoever made it, not to this System sweep.
+  if (due.length || stale.length) flushAudit({ action: 'Edit', module: 'FTTH', source: 'Screen' }, { onlyIfChanges: true })
   if (stale.length) releaseStaleVacant(stale, now)
   if (!due.length) return stale.length
   const at = new Date(now).toISOString()
@@ -1209,7 +1349,7 @@ export function expireReservations(now = Date.now()) {
     ...p, ...CLEARED, state: 'Free',
     history: [...p.history, { at, by: 'System', fromState: 'Reserved', toState: 'Free', customerId: null, unitId: p.unitId, reason: 'Reservation expired (auto-release)' }],
   })
-  due.forEach(p => audit({ action: 'Edit', module: 'FTTH', details: `Reservation expired: FAT ${getFat(p.fatId)?.code ?? p.fatId} port ${p.portNo} auto-released` }))
+  audit({ action: 'Edit', module: 'FTTH', source: 'System', user: 'System', details: `Reservation expired: ${due.length} port(s) auto-released${due.length === 1 ? ` (FAT ${getFat(due[0].fatId)?.code ?? due[0].fatId} port ${due[0].portNo})` : ''}` })
   return due.length
 }
 
@@ -1222,8 +1362,8 @@ function releaseStaleVacant(stale, now) {
   })
   stale.forEach(p => {
     if (p.unitId && getUnit(p.unitId)?.status === 'Disconnected') setUnitStatus(p.unitId, 'Passed')
-    audit({ action: 'Edit', module: 'FTTH', details: `Vacant port released: FAT ${getFat(p.fatId)?.code ?? p.fatId} port ${p.portNo}` })
   })
+  audit({ action: 'Edit', module: 'FTTH', source: 'System', user: 'System', details: `Vacant ports released after ${_settings.vacantDropDays} days: ${stale.length} port(s)` })
 }
 
 // ── FAT seed (MUM0001, no audit entries) ─────────────────────────────────
@@ -4405,6 +4545,7 @@ export function importChunk(batchId, items, by = 'System') {
       done.push({ rowNo, status: ev.applied ? 'Imported' : ev.status, reasons: ev.reasons })
     })
   } finally { _muteAudit = false }
+  flushAudit({ action: 'Edit', module: 'FTTH', source: 'Import', details: `Import ${batch.type} (batch ${batchId}): rows applied`, user: by }, { onlyIfChanges: true })
   _importBatches = _importBatches.map(b => (b.id === batchId ? { ...batch, counts: { ...batch.counts } } : b))
   notify()
   return done
@@ -4513,6 +4654,7 @@ function runQueueRow(row, patch, by, what) {
   try {
     if (ev.status === 'New') APPLY.connections(ev.plan, bx)
   } finally { _muteAudit = false }
+  flushAudit({ action: 'Edit', module: 'FTTH', source: 'Import', details: `Unmatched import row ${row.rowNo} resolved — ${what}`, user: by }, { onlyIfChanges: true })
   finalizeAfter(batch)
   _importQueue = _importQueue.filter(q => q.id !== row.id)
   if (batch.counts) batch.counts = { ...batch.counts }
@@ -4543,6 +4685,7 @@ export function createQueueUnit(queueId, by = 'System') {
   const bx = makeBx(batch ?? { id: row.batchId, changes: [] }, by)
   _muteAudit = true
   try { applyUnit(evalUnit(row.projectId, { towerCode: row.values.towerCode, floorCode: row.values.floorCode, unitCode: row.values.unitCode }, newCtx()).plan, bx) } finally { _muteAudit = false }
+  flushAudit({ action: 'Create', module: 'FTTH', source: 'Import', details: `Created unit ${row.values.unitCode} from unmatched import row ${row.rowNo}`, user: by }, { onlyIfChanges: true })
   finalizeAfter(bx.batch)
   _importBatches = _importBatches.map(b => (b.id === bx.batch.id ? { ...bx.batch } : b))
   logAudit({ action: 'Create', module: 'FTTH', details: `Created unit ${row.values.unitCode} from unmatched import row ${row.rowNo} — by ${by}` })
@@ -4689,6 +4832,61 @@ function initSeed() {
   seedMapAndFieldJobs()
   seedDesignVersions()
   seedBom()
+  seedProjectTeams()
+  _seeding = false
+  syncShadow()
+  seedAuditTrail()
+}
+
+// Project team (spec §7.4 scoping): planners / installation engineers listed
+// here see the project even without `viewAllProjects`. userId is the userStore
+// id (u17 Kavya Iyer planner, u3 Arjun Kumar installation eng., u4 Preethi
+// Nair support eng.).
+function seedProjectTeams() {
+  const teams = {
+    MUM0001: [
+      { userId: 'u17', name: 'Kavya Iyer', role: 'Planner' },
+      { userId: 'u3', name: 'Arjun Kumar', role: 'Installation engineer' },
+      { userId: 'u4', name: 'Preethi Nair', role: 'Support engineer' },
+    ],
+    MUM0002: [{ userId: 'u17', name: 'Kavya Iyer', role: 'Planner' }],
+  }
+  _projects = _projects.map(p => ({ ...p, team: teams[p.code] ?? p.team ?? [] }))
+}
+
+// ~15 back-dated audit rows with old/new values from every source, so the
+// Audit Log and project Audit tab are populated on first load. Written with
+// logAudit directly (the live path diffs state; seed state has no "before").
+function seedAuditTrail() {
+  const m1 = _projects.find(p => p.code === 'MUM0001'), m2 = _projects.find(p => p.code === 'MUM0002')
+  if (!m1) return
+  const fats = _fats.filter(f => f.projectId === m1.id)
+  const fat = fats[0], fat2 = fats[1] ?? fats[0]
+  const port = fat && _fatPorts.find(x => x.fatId === fat.id && x.state === 'Free') ? _fatPorts.find(x => x.fatId === fat.id && x.state === 'Free') : _fatPorts.find(x => x.fatId === fat?.id)
+  const cable = _cables.find(c => c.projectId === m1.id)
+  const core = cable ? _cores.find(c => c.cableId === cable.id) : null
+  const circuit = _circuits.find(c => c.projectId === m1.id)
+  const tower = _towers.find(t => t.projectId === m1.id)
+  const duct = _ducts.find(d => d.projectId === m1.id)
+  const spl = _splitters.find(x => x.fatId === fat?.id) ?? _splitters[0]
+  const day = (n, hm) => { const d = new Date(); d.setDate(d.getDate() - n); return `${d.toISOString().slice(0, 10)} ${hm}` }
+  const row = (n, hm, user, source, action, o) => logAudit({ module: 'FTTH', action, user, source, timestamp: day(n, hm), projectId: o.projectId ?? m1.id, ...o })
+  const ch = (field, old, nw) => ({ field, old, new: nw })
+  if (port) row(14, '10:12:05', 'kavya@cityline.in', 'Screen', 'Edit', { objectType: 'Port', objectId: port.id, objectCode: `${fat.code} P${port.portNo}`, details: `Port ${fat.code} P${port.portNo} reserved for lead`, changes: [ch('state', 'Free', 'Reserved'), ch('reservedUntil', '—', daysFromNow(-9))] })
+  if (fat) row(40, '15:40:11', 'kavya@cityline.in', 'Import', 'Create', { objectType: 'FAT', objectId: fat.id, objectCode: fat.code, details: `FAT ${fat.code} created from Excel import`, changes: [ch('code', '—', fat.code), ch('splitterRatio', '—', fat.splitterRatio ?? '1:8'), ch('status', '—', fat.status ?? 'Installed')] })
+  if (fat2) row(33, '11:05:42', 'kavya@cityline.in', 'Screen', 'Edit', { objectType: 'FAT', objectId: fat2.id, objectCode: fat2.code, details: `FAT ${fat2.code} edited`, changes: [ch('status', 'Planned', fat2.status ?? 'Installed'), ch('verified', 'false', 'true')] })
+  if (port) row(9, '03:00:00', 'System', 'System', 'Edit', { objectType: 'Port', objectId: port.id, objectCode: `${fat.code} P${port.portNo}`, details: `Reservation expired: FAT ${fat.code} port ${port.portNo} auto-released`, changes: [ch('state', 'Reserved', 'Free'), ch('reservedUntil', daysFromNow(-9), '—')] })
+  row(60, '09:30:00', 'anil@cityline.in', 'Screen', 'Edit', { objectType: 'Project', objectId: m1.id, objectCode: m1.code, details: `FTTH project ${m1.code} stage Design → Approval`, changes: [ch('lifecycleStage', 'Design', 'Approval')] })
+  row(30, '17:20:00', 'anil@cityline.in', 'Screen', 'Edit', { objectType: 'DesignVersion', objectId: m1.id, objectCode: `${m1.code} v1`, details: `Design v1 approved for ${m1.code}`, changes: [ch('designVersions[1].status', 'In review', 'Approved')] })
+  row(5, '12:45:00', 'kavya@cityline.in', 'Screen', 'Edit', { objectType: 'Project', objectId: m1.id, objectCode: m1.code, details: `FTTH project ${m1.code} edited`, changes: [ch('rfsDate', '—', daysFromNow(-5)), ch('notes', '', 'Network built and tested; ready for service.')] })
+  if (tower) row(70, '14:10:00', 'kavya@cityline.in', 'Screen', 'Edit', { objectType: 'Tower', objectId: tower.id, objectCode: tower.code, details: `Tower ${tower.code} edited`, changes: [ch('floors', '15', '16'), ch('riserCount', '1', '2')] })
+  if (cable) row(22, '10:00:30', 'kavya@cityline.in', 'Import', 'Create', { objectType: 'Cable', objectId: cable.id, objectCode: cable.code, details: `Cable ${cable.code} created from Excel import`, changes: [ch('code', '—', cable.code), ch('fiberCount', '—', String(cable.fiberCount ?? 24))] })
+  if (core && cable) row(3, '16:35:12', 'preethi@cityline.in', 'Screen', 'Edit', { objectType: 'Core', objectId: core.id, objectCode: `${cable.code} #${core.no}`, details: `Core ${cable.code} #${core.no} swapped to spare`, changes: [ch('state', 'Used', 'Faulty'), ch('carries', 'Circuit', '—')] })
+  if (circuit) row(18, '13:00:00', 'kavya@cityline.in', 'Screen', 'Edit', { objectType: 'Circuit', objectId: circuit.id, objectCode: circuit.code, details: `Circuit ${circuit.code} edited`, changes: [ch('bandwidthMbps', '500', String(circuit.bandwidthMbps ?? 1000)), ch('status', 'Planned', circuit.status ?? 'Active')] })
+  if (spl) row(26, '11:40:00', 'kavya@cityline.in', 'Screen', 'Edit', { objectType: 'Splitter', objectId: spl.id, objectCode: spl.code ?? spl.id, details: `Splitter ${spl.code ?? ''} edited`, changes: [ch('ratio', '1:4', spl.ratio ?? '1:8')] })
+  if (duct) row(45, '09:15:00', 'kavya@cityline.in', 'API', 'Edit', { objectType: 'Duct', objectId: duct.id, objectCode: duct.code, details: `Duct ${duct.code} capacity updated via API`, changes: [ch('capacityCables', '8', String(duct.capacityCables ?? 10))] })
+  row(80, '10:00:00', 'admin@cityline.in', 'Screen', 'Edit', { objectType: 'Settings', objectId: 'ftth-settings', objectCode: 'FTTH settings', projectId: null, details: 'FTTH settings updated', changes: [ch('vacantDropDays', '30', String(_settings.vacantDropDays)), ch('wastageFlagPct', '5', String(_settings.wastageFlagPct ?? 10))] })
+  if (m2) row(12, '15:25:00', 'kavya@cityline.in', 'Screen', 'Create', { projectId: m2.id, objectType: 'Project', objectId: m2.id, objectCode: m2.code, details: `FTTH project ${m2.code} created`, changes: [ch('name', '—', m2.name), ch('category', '—', m2.category)] })
 }
 
 initSeed()

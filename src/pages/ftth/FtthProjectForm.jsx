@@ -1,4 +1,5 @@
 import { useState, useMemo } from 'react'
+import { assertFtthPerm } from '../../utils/ftthAccess'
 import { useNavigate, useParams, useSearchParams, Link } from 'react-router-dom'
 import { ArrowLeft } from 'lucide-react'
 import Button from '../../components/ui/Button'
@@ -147,8 +148,10 @@ export default function FtthProjectForm() {
       siteProjectId: form.siteProjectId || null,
       legacyName: form.legacyName.trim(),
       notes: form.notes.trim(),
-      ...(existing ? {} : { lifecycleStage: form.lifecycleStage }),
+      // The creator joins the team so a planner (no all-projects scope) can see what they just created.
+      ...(existing ? {} : { lifecycleStage: form.lifecycleStage, team: getCurrentUser() ? [{ userId: getCurrentUser().id, name: getCurrentUser().name, role: 'Planner' }] : [] }),
     }
+    if (!assertFtthPerm(existing ? 'editProject' : 'createProject', existing ? 'edit projects' : 'create projects')) return
     try {
       const saved = saveFtthProject(payload, getCurrentUser()?.name ?? 'System')
       navigate(`/ftth/projects/${saved.id}`)

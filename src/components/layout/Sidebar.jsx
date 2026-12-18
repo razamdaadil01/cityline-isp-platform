@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
 import { NavLink, useLocation } from 'react-router-dom'
-import { useSession, logout } from '../../data/sessionStore'
+import { useSession, logout, switchUser } from '../../data/sessionStore'
+import { getActiveUsers } from '../../data/userStore'
 import {
   LayoutDashboard,
   Users,
@@ -338,6 +339,16 @@ export default function Sidebar({ collapsed }) {
               <LogOut size={15} />
             </button>
           </div>
+          {/* Demo "view as" switch — lets the FTTH role matrix be walked through
+              without logging out; same demo-grade session as the footer above. */}
+          <select
+            value={user?.id ?? ''}
+            onChange={e => switchUser(e.target.value)}
+            title="View as (demo role switch)"
+            className="mt-3 w-full text-[11px] bg-white/10 text-blue-100 border border-white/10 rounded-md px-2 py-1 focus:outline-none"
+          >
+            {getActiveUsers().map(u => <option key={u.id} value={u.id} className="text-gray-800">{u.name} ({u.role.replace('ftth_', '')})</option>)}
+          </select>
         </div>
       )}
     </aside>

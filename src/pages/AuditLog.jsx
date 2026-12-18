@@ -1,11 +1,13 @@
-import { useState, useEffect, useMemo } from 'react'
+import { useState, useEffect, useMemo, Fragment } from 'react'
 import {
   Shield, Download, X, Search, Filter, ChevronLeft, ChevronRight,
   Lock, PlusCircle, Edit3, Trash2, LogIn, Info, ChevronDown
 } from 'lucide-react'
 import Button from '../components/ui/Button'
 import Badge from '../components/ui/Badge'
-import { MODULES, ACTIONS, getAuditLogs, subscribeAuditLogs } from '../data/auditLogStore'
+import { MODULES, ACTIONS, AUDIT_OBJECT_TYPES, AUDIT_SOURCES, getAuditLogs, subscribeAuditLogs } from '../data/auditLogStore'
+import { getFtthProject } from '../data/ftthStore'
+import { ChangesTable, SOURCE_BADGE } from '../components/ftth/AuditTrail'
 
 const ACTION_CFG = {
   Create:  { color: 'bg-emerald-100 text-emerald-700', icon: PlusCircle, variant: 'green' },
@@ -57,6 +59,10 @@ export default function AuditLog() {
   const [filterUser,  setFilterUser]  = useState('')
   const [filterMod,   setFilterMod]   = useState('')
   const [filterAction,setFilterAction]= useState('')
+  const [filterType,  setFilterType]  = useState('')
+  const [filterSource,setFilterSource]= useState('')
+  const [filterProject,setFilterProject]= useState('')
+  const [expanded,    setExpanded]    = useState(null)
   const [dateFrom,    setDateFrom]    = useState('')
   const [dateTo,      setDateTo]      = useState('')
   const [showFilters, setShowFilters] = useState(false)
@@ -69,19 +75,22 @@ export default function AuditLog() {
       if (filterUser   && log.user   !== filterUser)   return false
       if (filterMod    && log.module !== filterMod)    return false
       if (filterAction && log.action !== filterAction) return false
+      if (filterType   && log.objectType !== filterType) return false
+      if (filterSource && log.source !== filterSource) return false
+      if (filterProject && log.projectId !== filterProject) return false
       if (dateFrom     && log.timestamp.slice(0, 10) < dateFrom) return false
       if (dateTo       && log.timestamp.slice(0, 10) > dateTo)   return false
       return true
     })
-  }, [logs, search, filterUser, filterMod, filterAction, dateFrom, dateTo])
+  }, [logs, search, filterUser, filterMod, filterAction, filterType, filterSource, filterProject, dateFrom, dateTo])
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE))
   const paginated  = filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE)
 
-  const activeFilterCount = [filterUser, filterMod, filterAction, dateFrom, dateTo].filter(Boolean).length
+  const activeFilterCount = [filterUser, filterMod, filterAction, filterType, filterSource, filterProject, dateFrom, dateTo].filter(Boolean).length
 
   function clearFilters() {
-    setFilterUser(''); setFilterMod(''); setFilterAction(''); setDateFrom(''); setDateTo('')
+    setFilterUser(''); setFilterMod(''); setFilterAction(''); setFilterType(''); setFilterSource(''); setFilterProject(''); setDateFrom(''); setDateTo('')
     setPage(1)
   }
 
@@ -94,6 +103,9 @@ export default function AuditLog() {
   // Distinct users seen in the log, for the User filter dropdown — derived
   // from live data instead of a static list, so a real logAudit() call from
   // a new user shows up as a filter option automatically.
+  // FTTH project filter: ids seen on rows, labelled with the project code.
+  const projectOptions = useMemo(() => [...new Set(logs.map(l => l.projectId).filter(Boolean))], [logs])
+  const projectLabel = id => getFtthProject(id)?.code ?? id
   const userOptions = useMemo(() => [...new Set(logs.map(l => l.user))].sort(), [logs])
 
   return (
@@ -193,6 +205,22 @@ export default function AuditLog() {
           <div className="flex items-end">
             <FilterSelect label="All Actions"  value={filterAction} onChange={v => { setFilterAction(v); setPage(1) }} options={ACTIONS} />
           </div>
+          <div className="flex items-end">
+            <FilterSelect label="All object types" value={filterType} onChange={v => { setFilterType(v); setPage(1) }} options={AUDIT_OBJECT_TYPES} />
+          </div>
+          <div className="flex items-end">
+            <FilterSelect label="All sources" value={filterSource} onChange={v => { setFilterSource(v); setPage(1) }} options={AUDIT_SOURCES} />
+          </div>
+          <div className="flex items-end">
+            <div className="relative">
+              <select value={filterProject} onChange={e => { setFilterProject(e.target.value); setPage(1) }}
+                className="appearance-none pl-3 pr-8 py-1.5 text-sm bg-white border border-surface-border rounded-lg text-gray-700 focus:outline-none focus:ring-2 focus:ring-brand-blue/30 cursor-pointer">
+                <option value="">All projects</option>
+                {projectOptions.map(id => <option key={id} value={id}>{projectLabel(id)}</option>)}
+              </select>
+              <ChevronDown size={13} className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
+            </div>
+          </div>
         </div>
       )}
 
@@ -202,6 +230,7 @@ export default function AuditLog() {
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b border-surface-border bg-gray-50/60">
+                <th className="w-6" />
                 <th className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wide whitespace-nowrap">Log ID</th>
                 <th className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wide whitespace-nowrap">Timestamp</th>
                 <th className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wide">User</th>
@@ -215,13 +244,15 @@ export default function AuditLog() {
             <tbody className="divide-y divide-surface-border">
               {paginated.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="px-4 py-14 text-center text-sm text-gray-400">
+                  <td colSpan={9} className="px-4 py-14 text-center text-sm text-gray-400">
                     <Shield size={32} className="mx-auto mb-2 text-gray-200" />
                     No audit records found
                   </td>
                 </tr>
               ) : paginated.map(log => (
-                <tr key={log.id} className="hover:bg-gray-50/50 transition-colors group">
+                <Fragment key={log.id}>
+                <tr className={`hover:bg-gray-50/50 transition-colors group ${log.changes?.length ? 'cursor-pointer' : ''}`} onClick={() => log.changes?.length && setExpanded(expanded === log.id ? null : log.id)}>
+                  <td className="pl-2 text-gray-400">{log.changes?.length ? (expanded === log.id ? <ChevronDown size={13} /> : <ChevronRight size={13} />) : null}</td>
                   <td className="px-4 py-3 font-mono text-xs text-gray-400">{log.id}</td>
                   <td className="px-4 py-3 text-xs text-gray-500 whitespace-nowrap font-mono">{log.timestamp}</td>
                   <td className="px-4 py-3">
@@ -241,10 +272,16 @@ export default function AuditLog() {
                     {log.customerId && (
                       <span className="ml-1.5 inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-brand-blue/10 text-brand-blue">{log.customerId}</span>
                     )}
+                    {log.objectType && <span className="ml-1.5 inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-gray-100 text-gray-600">{log.objectType}{log.objectCode ? ` · ${log.objectCode}` : ''}</span>}
+                    {log.source && <span className="ml-1.5"><Badge variant={SOURCE_BADGE[log.source] ?? 'gray'} size="sm">{log.source}</Badge></span>}
                   </td>
                   <td className="px-4 py-3 font-mono text-xs text-gray-500">{log.ip}</td>
                   <td className="px-4 py-3 text-xs text-gray-500 whitespace-nowrap">{log.device}</td>
                 </tr>
+                {expanded === log.id && log.changes?.length > 0 && (
+                  <tr><td /><td colSpan={8} className="bg-gray-50/50 border-l-2 border-brand-blue/30"><ChangesTable changes={log.changes} /></td></tr>
+                )}
+                </Fragment>
               ))}
             </tbody>
           </table>

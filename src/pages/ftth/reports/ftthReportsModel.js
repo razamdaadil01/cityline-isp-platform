@@ -2,6 +2,7 @@
 // inventory reads). Every report's `compute(ctx)` returns:
 //   { kpis, columns, rows, summary, charts?, views?, quick? ... }
 // rows may carry `children` (drill-down) and `_link` (a Fix / open link).
+import { visibleProjects } from '../../../utils/ftthAccess'
 import {
   getFtthProjects, getFtthProject, getTowers, getTower, getFloors, getFloor, getUnits, HP_UNIT_TYPES,
   getFats, getFatPorts, getFatUsage, isDropOverLimit, getPonSummaries, getFtthSettings,
@@ -40,7 +41,7 @@ const pctOf = (a, b) => (b ? Math.round((a / b) * 100) : 0)
 const dayMs = 864e5
 
 export function scopeProjects(ctx) {
-  const all = getFtthProjects()
+  const all = visibleProjects(getFtthProjects())
   const ids = ctx.projectIds ?? []
   return ids.length ? all.filter(p => ids.includes(p.id)) : all
 }

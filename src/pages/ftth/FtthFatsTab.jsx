@@ -17,6 +17,8 @@ import { getCurrentUser } from '../../data/sessionStore'
 import { useMicroPermission } from '../../data/rolesStore'
 import { formatDateTime, fmtDbm } from './ftthShared'
 import GisPointModal from '../../components/ftth/map/GisPointModal'
+import { AuditHistoryLink } from '../../components/ftth/AuditTrail'
+import { canFtth, assertFtthPerm } from '../../utils/ftthAccess'
 
 const FAT_BADGE = { Planned: 'gray', Installed: 'blue', Active: 'green', Faulty: 'red', Retired: 'slate' }
 const PORT_TILE = {
@@ -214,6 +216,9 @@ function PortActionModal({ action, port, fat, isOpen, onClose }) {
   const needsReason = ['vacate', 'free', 'faulty', 'swap'].includes(action) || over
 
   function submit() {
+    // manageFat covers every port action; installation / fault roles get their own subset.
+    const need = ['activate', 'swap'].includes(action) ? 'install' : action === 'faulty' ? 'faultOps' : 'manageFat'
+    if (!canFtth('manageFat') && !assertFtthPerm(need, `${action} a port`)) return
     try {
       const u = by()
       if (action === 'reserve') reservePort(port.id, { unitId: f.unitId, leadId: f.leadId, days: Number(f.days) }, u)
@@ -403,6 +408,8 @@ function Section({ title, right, children }) {
 export function FatDrawer({ fatId, canManage, onClose, onEdit, onDeleted }) {
   const fat = getFat(fatId)
   const canVerify = useMicroPermission('FTTH', 'editProject')
+  const canInstall = useMicroPermission('FTTH', 'install')
+  const canFault = useMicroPermission('FTTH', 'faultOps')
   const [portId, setPortId] = useState(null)
   const [action, setAction] = useState(null)
   const [modal, setModal] = useState('') // relink | reading | label
@@ -420,16 +427,17 @@ export function FatDrawer({ fatId, canManage, onClose, onEdit, onDeleted }) {
   const portOfUnit = id => ports.find(p => p.unitId === id && USED_PORT_STATES.includes(p.state))
   const blockers = fatActiveBlockers(fat)
   const act = a => { setError(''); setAction(a) }
-  const run = fn => { try { fn(); setError('') } catch (e) { setError(e.message) } }
+  const run = fn => { if (!canManage && !assertFtthPerm('manageFat', 'change this FAT')) return; try { fn(); setError('') } catch (e) { setError(e.message) } }
 
-  const actions = !port ? [] : {
+  const portActionAllowed = a => canManage || (canInstall && ['activate', 'swap'].includes(a)) || (canFault && ['faulty', 'free'].includes(a))
+  const actions = !port ? [] : ({
     Free: ['reserve', 'activate', 'faulty'],
     Reserved: ['activate', 'swap', 'free', 'faulty'],
     Active: ['suspend', 'vacate', 'swap'],
     Suspended: ['resume', 'vacate', 'swap'],
     Vacant: ['free', 'faulty'],
     Faulty: ['free'],
-  }[port.state]
+  }[port.state]).filter(portActionAllowed)
 
   return (
     <aside className="fixed top-0 right-0 bottom-0 w-full max-w-[34rem] z-40 bg-white border-l border-surface-border shadow-2xl flex flex-col">
@@ -438,6 +446,7 @@ export function FatDrawer({ fatId, canManage, onClose, onEdit, onDeleted }) {
           <div className="flex items-center gap-2 flex-wrap">
             <span className="font-mono text-sm font-bold text-gray-900 break-all">{fat.code}</span>
             <Badge variant={FAT_BADGE[fat.status]} size="sm" dot>{fat.status}</Badge>
+            <AuditHistoryLink objectType="FAT" objectId={fat.id} label={fat.code} />
           </div>
           <p className="text-xs text-gray-500 mt-1">
             {[describePonPort(fat.linkedPonPortId) || 'No PON linked', fat.linkedS1Label, fat.splitterRatio, `${usage.used} of ${usage.capacity} ports used`, `serves floor ${servesText(fat)}`].filter(Boolean).join(' · ')}
@@ -474,6 +483,7 @@ export function FatDrawer({ fatId, canManage, onClose, onEdit, onDeleted }) {
             <div className="rounded-lg border border-surface-border p-3 space-y-3">
               <div className="flex items-center gap-2 flex-wrap text-sm">
                 <span className={`px-2 py-0.5 rounded border text-xs font-medium ${PORT_TILE[port.state]}`}>{port.state}</span>
+                <AuditHistoryLink objectType="Port" objectId={port.id} label={`${fat.code} P${port.portNo}`} />
                 {port.unitId && <span className="text-gray-600">Unit <span className="font-mono">{getUnit(port.unitId)?.code}</span></span>}
                 {custLabel(port) && <span className="text-gray-600">· {port.customerId ? <Link className="text-brand-blue hover:underline" to={`/customers/${port.customerId}`}>{custLabel(port)}</Link> : custLabel(port)}</span>}
                 {port.state === 'Vacant' && port.vacatedAt && <span className="text-xs text-gray-500">· vacant since {formatDateTime(port.vacatedAt)} (auto-released after {getFtthSettings().vacantDropDays} days)</span>}
@@ -482,7 +492,7 @@ export function FatDrawer({ fatId, canManage, onClose, onEdit, onDeleted }) {
                 {port.reservedUntil && <span className="text-xs text-gray-500">until {formatDateTime(port.reservedUntil)}</span>}
                 {port.ontSerial && <span className="text-xs font-mono text-gray-500">{port.ontSerial}</span>}
               </div>
-              {canManage && actions.length > 0 && (
+              {actions.length > 0 && (
                 <div className="flex flex-wrap gap-1.5">
                   {actions.map(a => <Button key={a} size="sm" variant={a === 'faulty' ? 'danger' : 'secondary'} onClick={() => act(a)}>{a === 'free' && port.state === 'Vacant' ? 'Release now' : ACTION_TITLE[a].replace(' port', '')}</Button>)}
                 </div>
