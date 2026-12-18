@@ -88,6 +88,7 @@ import FibreNetwork from './pages/FibreNetwork'
 import FtthProjects from './pages/ftth/FtthProjects'
 import FtthProjectForm from './pages/ftth/FtthProjectForm'
 import FtthProjectDetail from './pages/ftth/FtthProjectDetail'
+import FtthImport from './pages/ftth/FtthImport'
 import NetworkHierarchy from './pages/NetworkHierarchy'
 import NetworkHierarchyRegion from './pages/NetworkHierarchyRegion'
 import NetworkHierarchySite from './pages/NetworkHierarchySite'
@@ -264,6 +265,7 @@ export default function App() {
           <Route path="/ftth/projects" element={<FtthProjects />} />
           <Route path="/ftth/projects/new" element={<FtthProjectForm />} />
           <Route path="/ftth/projects/:id/edit" element={<FtthProjectForm />} />
+          <Route path="/ftth/projects/:id/import" element={<FtthImport />} />
           <Route path="/ftth/projects/:id" element={<FtthProjectDetail />} />
           <Route path="/ftth/projects/:id/:tab" element={<FtthProjectDetail />} />
           <Route path="/network/hierarchy" element={<NetworkHierarchy />} />

@@ -20,7 +20,7 @@
 
 import { logAudit } from './auditLogStore'
 import hierarchyStore from './hierarchyStore'
-import { CUSTOMERS, updateCustomer } from './customersData'
+import { CUSTOMERS, getAllCustomers, updateCustomer } from './customersData'
 import { getLeads, saveLead } from './leadsStore'
 
 // ── Master data ──────────────────────────────────────────────────────────
@@ -88,6 +88,10 @@ function daysFromNow(n) {
 }
 const nowIso = () => new Date().toISOString()
 
+// Batch import mutes per-row audit entries and writes one entry per batch.
+let _muteAudit = false
+const audit = e => { if (!_muteAudit) logAudit(e) }
+
 // ── State ────────────────────────────────────────────────────────────────
 
 let _cityCodes = [...FTTH_CITY_CODES]
@@ -130,7 +134,7 @@ export function saveFtthCityCode({ code, name }) {
   const exists = _cityCodes.some(x => x.code === c)
   _cityCodes = exists ? _cityCodes.map(x => x.code === c ? { code: c, name: n } : x) : [..._cityCodes, { code: c, name: n }]
   notify()
-  logAudit({ action: exists ? 'Edit' : 'Create', module: 'FTTH', details: `${exists ? 'Updated' : 'Added'} FTTH city code ${c} (${n})` })
+  audit({ action: exists ? 'Edit' : 'Create', module: 'FTTH', details: `${exists ? 'Updated' : 'Added'} FTTH city code ${c} (${n})` })
   return { code: c, name: n }
 }
 
@@ -145,7 +149,7 @@ export function saveFtthSettings(patch) {
     classBudgetDb: { ..._settings.classBudgetDb, ...(patch.classBudgetDb ?? {}) },
   }
   notify()
-  logAudit({ action: 'Edit', module: 'FTTH', details: `Updated FTTH settings (${Object.keys(patch).join(', ') || 'no changes'})` })
+  audit({ action: 'Edit', module: 'FTTH', details: `Updated FTTH settings (${Object.keys(patch).join(', ') || 'no changes'})` })
   return _settings
 }
 
@@ -257,7 +261,7 @@ export function saveFtthProject(project, by = 'System') {
   }
   if (typeof saved.totalHP !== 'number') saved.totalHP = Number(saved.totalHP) || 0
   notify()
-  logAudit({
+  audit({
     action: existing ? 'Edit' : 'Create', module: 'FTTH',
     details: `${existing ? 'Updated' : 'Created'} FTTH project ${saved.name} (${saved.code})`,
   })
@@ -279,7 +283,7 @@ export function setLifecycleStage(id, stage, { by = 'System', note = '' } = {}) 
   }
   _projects = _projects.map(p => p.id === id ? saved : p)
   notify()
-  logAudit({
+  audit({
     action: 'Edit', module: 'FTTH',
     details: `FTTH project ${project.code} stage ${project.lifecycleStage} → ${stage}${note.trim() ? ` (${note.trim()})` : ''}`,
   })
@@ -498,7 +502,7 @@ export function saveTower(tower) {
     _towers = [..._towers, saved]
   }
   notify()
-  logAudit({ action: existing ? 'Edit' : 'Create', module: 'FTTH', details: `${existing ? 'Updated' : 'Added'} tower ${saved.code} (${saved.name}) in project ${project.code}` })
+  audit({ action: existing ? 'Edit' : 'Create', module: 'FTTH', details: `${existing ? 'Updated' : 'Added'} tower ${saved.code} (${saved.name}) in project ${project.code}` })
   return saved
 }
 
@@ -513,7 +517,7 @@ export function deleteTower(id) {
   _shafts = _shafts.filter(s => s.towerId !== id)
   _units = _units.filter(u => u.towerId !== id)
   notify()
-  logAudit({ action: 'Delete', module: 'FTTH', details: `Deleted tower ${tower.code} (${tower.name}) from project ${getFtthProject(tower.projectId)?.code ?? tower.projectId}` })
+  audit({ action: 'Delete', module: 'FTTH', details: `Deleted tower ${tower.code} (${tower.name}) from project ${getFtthProject(tower.projectId)?.code ?? tower.projectId}` })
 }
 
 // ── Floors ───────────────────────────────────────────────────────────────
@@ -533,7 +537,7 @@ export function generateFloors(towerId, { floorsBelow, floorsAbove, hasTerrace }
   const rows = createFloors(towerId, plan.toCreate)
   if (rows.length) {
     notify()
-    logAudit({ action: 'Create', module: 'FTTH', details: `Generated ${rows.length} floor(s) for tower ${tower.code} (${plan.skipped.length} already existed)` })
+    audit({ action: 'Create', module: 'FTTH', details: `Generated ${rows.length} floor(s) for tower ${tower.code} (${plan.skipped.length} already existed)` })
   }
   return { created: rows, skipped: plan.skipped }
 }
@@ -566,7 +570,7 @@ export function saveShaft(shaft) {
   }
   _shafts = existing ? _shafts.map(s => s.id === existing.id ? saved : s) : [..._shafts, saved]
   notify()
-  logAudit({ action: existing ? 'Edit' : 'Create', module: 'FTTH', details: `${existing ? 'Updated' : 'Added'} shaft ${saved.code} (${saved.type}) in tower ${tower.code}` })
+  audit({ action: existing ? 'Edit' : 'Create', module: 'FTTH', details: `${existing ? 'Updated' : 'Added'} shaft ${saved.code} (${saved.type}) in tower ${tower.code}` })
   return saved
 }
 
@@ -588,7 +592,7 @@ export function generateUnits(towerId, opts) {
   const rows = createUnits(tower, plan.items, type)
   if (rows.length) {
     notify()
-    logAudit({ action: 'Create', module: 'FTTH', details: `Generated ${rows.length} ${type} unit(s) for tower ${tower.code} (${plan.skipped} skipped, already existed)` })
+    audit({ action: 'Create', module: 'FTTH', details: `Generated ${rows.length} ${type} unit(s) for tower ${tower.code} (${plan.skipped} skipped, already existed)` })
   }
   return { created: rows, skipped: plan.skipped }
 }
@@ -616,7 +620,7 @@ export function saveUnit(unit) {
   syncFloorCounts(tower.id)
   notify()
   const statusNote = existing && existing.status !== saved.status ? ` — status ${existing.status} → ${saved.status}` : ''
-  logAudit({ action: existing ? 'Edit' : 'Create', module: 'FTTH', details: `${existing ? 'Updated' : 'Added'} unit ${saved.code} in tower ${tower.code}${statusNote}` })
+  audit({ action: existing ? 'Edit' : 'Create', module: 'FTTH', details: `${existing ? 'Updated' : 'Added'} unit ${saved.code} in tower ${tower.code}${statusNote}` })
   return saved
 }
 
@@ -636,7 +640,7 @@ export function bulkUpdateUnits(unitIds, patch) {
   if (!touched.length || !Object.keys(next).length) return []
   _units = _units.map(u => ids.has(u.id) ? { ...u, ...next } : u)
   notify()
-  logAudit({ action: 'Edit', module: 'FTTH', details: `Bulk-updated ${touched.length} unit(s): ${Object.entries(next).map(([k, v]) => `${k}=${v}`).join(', ')}` })
+  audit({ action: 'Edit', module: 'FTTH', details: `Bulk-updated ${touched.length} unit(s): ${Object.entries(next).map(([k, v]) => `${k}=${v}`).join(', ')}` })
   return _units.filter(u => ids.has(u.id))
 }
 
@@ -951,7 +955,7 @@ export function saveFat(fat, by = 'System') {
   if (add.length) _fatPorts = [..._fatPorts, ...add]
   applyCoverage(saved)
   notify()
-  logAudit({ action: existing ? 'Edit' : 'Create', module: 'FTTH', details: `${existing ? 'Updated' : 'Added'} FAT ${saved.code} (${saved.splitterRatio}, ${saved.portCapacity} ports) by ${by}` })
+  audit({ action: existing ? 'Edit' : 'Create', module: 'FTTH', details: `${existing ? 'Updated' : 'Added'} FAT ${saved.code} (${saved.splitterRatio}, ${saved.portCapacity} ports) by ${by}` })
   return saved
 }
 
@@ -963,7 +967,7 @@ export function setFatStatus(fatId, status, by = 'System') {
   const saved = { ...fat, status, updatedAt: nowIso() }
   _fats = _fats.map(f => f.id === fat.id ? saved : f)
   notify()
-  logAudit({ action: 'Edit', module: 'FTTH', details: `FAT ${fat.code} status ${fat.status} → ${status} by ${by}` })
+  audit({ action: 'Edit', module: 'FTTH', details: `FAT ${fat.code} status ${fat.status} → ${status} by ${by}` })
   return saved
 }
 
@@ -976,7 +980,7 @@ export function deleteFat(fatId, by = 'System') {
   _fatPorts = _fatPorts.filter(p => p.fatId !== fatId)
   _units = _units.map(u => u.coveringFatId === fatId ? { ...u, coveringFatId: null, estDropLengthM: null } : u)
   notify()
-  logAudit({ action: 'Delete', module: 'FTTH', details: `Deleted FAT ${fat.code} by ${by}` })
+  audit({ action: 'Delete', module: 'FTTH', details: `Deleted FAT ${fat.code} by ${by}` })
 }
 
 // Updates ONLY linkedPonPortId + the repatch log: code, ports, customers unchanged.
@@ -990,7 +994,7 @@ export function relinkFatPon(fatId, newPonPortId, reason, by = 'System') {
   const saved = { ...fat, linkedPonPortId: newPonPortId, repatchLog: [...fat.repatchLog, entry], updatedAt: entry.at }
   _fats = _fats.map(f => f.id === fat.id ? saved : f)
   notify()
-  logAudit({ action: 'Edit', module: 'FTTH', details: `Re-linked FAT ${fat.code}: ${describePonPort(entry.fromPon) || 'none'} → ${describePonPort(newPonPortId)} (${entry.reason})` })
+  audit({ action: 'Edit', module: 'FTTH', details: `Re-linked FAT ${fat.code}: ${describePonPort(entry.fromPon) || 'none'} → ${describePonPort(newPonPortId)} (${entry.reason})` })
   return saved
 }
 
@@ -1004,7 +1008,7 @@ export function addPowerReading(fatId, { dbm, wavelengthNm, meter, engineer }, b
   const saved = { ...fat, powerReadings: [...fat.powerReadings, reading], updatedAt: reading.at }
   _fats = _fats.map(f => f.id === fat.id ? saved : f)
   notify()
-  logAudit({ action: 'Create', module: 'FTTH', details: `Power reading ${v} dBm @ ${reading.wavelengthNm} nm on FAT ${fat.code}` })
+  audit({ action: 'Create', module: 'FTTH', details: `Power reading ${v} dBm @ ${reading.wavelengthNm} nm on FAT ${fat.code}` })
   return reading
 }
 
@@ -1012,9 +1016,11 @@ export function setFatLabelVerified(fatId, verified, by = 'System') {
   const fat = getFat(fatId)
   if (!fat) throw new Error('FAT not found.')
   const at = nowIso()
-  _fats = _fats.map(f => f.id === fatId ? { ...f, labelVerified: !!verified, labelVerifiedAt: verified ? at : null, updatedAt: at } : f)
+  const promote = !!verified && fat.verification === 'Unverified'
+  _fats = _fats.map(f => f.id === fatId ? { ...f, labelVerified: !!verified, labelVerifiedAt: verified ? at : null, updatedAt: at, ...(promote ? { verification: 'Verified', verifiedAt: at, verifiedBy: by } : {}) } : f)
+  if (promote) _fatPorts = _fatPorts.map(p => p.fatId === fatId && p.verification === 'Unverified' ? { ...p, verification: 'Verified' } : p)
   notify()
-  logAudit({ action: 'Edit', module: 'FTTH', details: `FAT ${fat.code} label ${verified ? 'verified' : 'un-verified'} by ${by}` })
+  audit({ action: 'Edit', module: 'FTTH', details: `FAT ${fat.code} label ${verified ? 'verified' : 'un-verified'} by ${by}` })
 }
 
 // ── Port state machine ──────────────────────────────────────────────────
@@ -1037,7 +1043,7 @@ function commitPort(fat, port, toState, patch, { by, reason, action }) {
   }
   setPort(next)
   notify()
-  logAudit({ action: 'Edit', module: 'FTTH', details: `${action}: FAT ${fat.code} port ${next.portNo} ${port.state} → ${toState}${reason ? ` (${reason})` : ''}` })
+  audit({ action: 'Edit', module: 'FTTH', details: `${action}: FAT ${fat.code} port ${next.portNo} ${port.state} → ${toState}${reason ? ` (${reason})` : ''}` })
   return next
 }
 
@@ -1157,7 +1163,7 @@ export function swapPort(fromPortId, toPortId, reason = '', by = 'System') {
   setPort({ ...from, ...CLEARED, state: 'Free', history: [...from.history, { at, by, fromState: from.state, toState: 'Free', customerId: from.customerId, unitId: from.unitId, reason: `Swapped to port ${to.portNo}: ${reason}` }] })
   setPort({ ...to, ...moved, state: from.state, history: [...to.history, { at, by, fromState: 'Free', toState: from.state, customerId: from.customerId, unitId: from.unitId, reason: `Swapped from port ${from.portNo}: ${reason}` }] })
   notify()
-  logAudit({ action: 'Edit', module: 'FTTH', details: `Swapped FAT ${fat.code} port ${from.portNo} → ${to.portNo} (${reason})` })
+  audit({ action: 'Edit', module: 'FTTH', details: `Swapped FAT ${fat.code} port ${from.portNo} → ${to.portNo} (${reason})` })
 }
 
 // Rule V14: Reserved past reservedUntil → Free. Runs on every store read; it
@@ -1174,7 +1180,7 @@ export function expireReservations(now = Date.now()) {
     ...p, ...CLEARED, state: 'Free',
     history: [...p.history, { at, by: 'System', fromState: 'Reserved', toState: 'Free', customerId: null, unitId: p.unitId, reason: 'Reservation expired (auto-release)' }],
   })
-  due.forEach(p => logAudit({ action: 'Edit', module: 'FTTH', details: `Reservation expired: FAT ${getFat(p.fatId)?.code ?? p.fatId} port ${p.portNo} auto-released` }))
+  due.forEach(p => audit({ action: 'Edit', module: 'FTTH', details: `Reservation expired: FAT ${getFat(p.fatId)?.code ?? p.fatId} port ${p.portNo} auto-released` }))
   return due.length
 }
 
@@ -1187,7 +1193,7 @@ function releaseStaleVacant(stale, now) {
   })
   stale.forEach(p => {
     if (p.unitId && getUnit(p.unitId)?.status === 'Disconnected') setUnitStatus(p.unitId, 'Passed')
-    logAudit({ action: 'Edit', module: 'FTTH', details: `Vacant port released: FAT ${getFat(p.fatId)?.code ?? p.fatId} port ${p.portNo}` })
+    audit({ action: 'Edit', module: 'FTTH', details: `Vacant port released: FAT ${getFat(p.fatId)?.code ?? p.fatId} port ${p.portNo}` })
   })
 }
 
@@ -1514,7 +1520,7 @@ export function movePortToFat(fromPortId, toPortId, reason = '', by = 'System') 
   // The unit is now served by the new FAT.
   _units = _units.map(u => u.id === from.unitId ? { ...u, coveringFatId: toFat.id } : u)
   notify()
-  logAudit({ action: 'Edit', module: 'FTTH', details: `Moved service ${fromFat.code} P${from.portNo} → ${toFat.code} P${to.portNo} (${reason})` })
+  audit({ action: 'Edit', module: 'FTTH', details: `Moved service ${fromFat.code} P${from.portNo} → ${toFat.code} P${to.portNo} (${reason})` })
   return _fatPorts.find(p => p.id === toPortId)
 }
 
@@ -1607,6 +1613,803 @@ function seedHierarchyForAndheriHeights() {
   return site.id
 }
 
+// ── Excel import (F7) ────────────────────────────────────────────────────
+// Every import type has one evaluator (validates a row, never writes) and one
+// applier (writes through the normal save functions). The dry run runs only the
+// evaluators; the real import runs evaluator + applier per row, so what the dry
+// run promised is what the import does.
+
+let _importBatches = []
+let _importQueue = []
+const _batchCtx = {}
+
+export const IMPORT_TYPE_ORDER = ['towers', 'units', 'shafts', 'fats', 'connections']
+export const IMPORT_TYPES = {
+  towers: {
+    label: 'Towers & floors', hint: 'One row per tower; floors are generated from the lowest and top floor.',
+    columns: [
+      { key: 'towerCode', label: 'Tower code', required: true, aliases: ['tower', 'towerno', 'towerid', 'block', 'blockcode', 'building'] },
+      { key: 'towerName', label: 'Tower name', aliases: ['name', 'blockname', 'buildingname'] },
+      { key: 'type', label: 'Type', aliases: ['towertype', 'buildingtype'] },
+      { key: 'lowestFloor', label: 'Lowest floor', aliases: ['lowest', 'basement', 'lowestlevel'] },
+      { key: 'topFloor', label: 'Top floor number', required: true, aliases: ['topfloor', 'floors', 'nooffloors', 'totalfloors'] },
+      { key: 'hasTerrace', label: 'Has terrace', aliases: ['terrace'] },
+    ],
+  },
+  units: {
+    label: 'Units', hint: 'One row per flat / shop / office. Tower and floor must already exist.',
+    columns: [
+      { key: 'towerCode', label: 'Tower code', required: true, aliases: ['tower', 'towerno', 'block', 'blockcode', 'wing'] },
+      { key: 'floorCode', label: 'Floor code', required: true, aliases: ['floor', 'floorno', 'floornumber', 'level'] },
+      { key: 'unitCode', label: 'Unit code', required: true, aliases: ['unit', 'unitno', 'flatno', 'flat', 'flatnumber', 'shopno', 'unitnumber'] },
+      { key: 'unitType', label: 'Unit type', aliases: ['type', 'flattype'] },
+      { key: 'shaftCode', label: 'Shaft code', aliases: ['shaft', 'duct'] },
+      { key: 'estDropLengthM', label: 'Est. drop length m', aliases: ['estdroplength', 'droplength', 'estdrop', 'estdropm'] },
+    ],
+  },
+  shafts: {
+    label: 'Shafts', hint: 'One row per riser shaft with its from/to floors and ducts.',
+    columns: [
+      { key: 'towerCode', label: 'Tower code', required: true, aliases: ['tower', 'towerno', 'block', 'blockcode'] },
+      { key: 'shaftCode', label: 'Shaft code', required: true, aliases: ['shaft', 'shaftno', 'shaftid'] },
+      { key: 'type', label: 'Type', aliases: ['shafttype'] },
+      { key: 'fromFloor', label: 'From floor', required: true, aliases: ['from', 'fromfloorcode', 'startfloor'] },
+      { key: 'toFloor', label: 'To floor', required: true, aliases: ['to', 'tofloorcode', 'endfloor'] },
+      { key: 'ducts', label: 'Duct sizes', aliases: ['ductsize', 'ductsizes', 'duct'] },
+    ],
+  },
+  fats: {
+    label: 'FATs', hint: 'One row per FAT box. FAT IDs are generated from location, never imported.',
+    columns: [
+      { key: 'towerCode', label: 'Tower code', required: true, aliases: ['tower', 'towerno', 'block', 'blockcode'] },
+      { key: 'floorCode', label: 'Floor code', required: true, aliases: ['floor', 'floorno', 'mountfloor', 'level'] },
+      { key: 'shaftCode', label: 'Shaft code', required: true, aliases: ['shaft', 'shaftno'] },
+      { key: 'ratio', label: 'Ratio', aliases: ['splitterratio', 'splitter'] },
+      { key: 'ports', label: 'Ports', required: true, aliases: ['noofports', 'portcount', 'physicalports', 'portcapacity'] },
+      { key: 'status', label: 'Status', aliases: ['fatstatus'] },
+      { key: 'covers', label: 'Covers floors', aliases: ['coversfloor', 'coverage', 'servedfloors', 'floorscovered'] },
+      { key: 'ponLabel', label: 'PON label', aliases: ['pon', 'ponport', 'ponno'] },
+      { key: 'splitterLabel', label: 'Splitter label', aliases: ['s1label', 's1', 'splitterid'] },
+      { key: 'legacyName', label: 'Legacy name', aliases: ['fatname', 'fat', 'boxname', 'oldname', 'fatno'] },
+    ],
+  },
+  connections: {
+    label: 'Existing connections', hint: 'One row per live customer: which FAT port serves which unit.',
+    columns: [
+      { key: 'towerCode', label: 'Tower', required: true, aliases: ['towercode', 'block', 'blockcode', 'wing'] },
+      { key: 'floorCode', label: 'Floor', required: true, aliases: ['floorcode', 'floorno', 'level'] },
+      { key: 'unitCode', label: 'Unit', required: true, aliases: ['unitcode', 'unitno', 'flatno', 'flat'] },
+      { key: 'fatRef', label: 'FAT code or Legacy FAT name', required: true, aliases: ['fatcode', 'legacyfatname', 'fatname', 'fat', 'boxname'] },
+      { key: 'portNo', label: 'Port no', required: true, aliases: ['port', 'portnumber', 'fatport'] },
+      { key: 'customerRef', label: 'Customer ID or Name', aliases: ['customerid', 'customername', 'customer', 'name', 'subscriber'] },
+      { key: 'ontSerial', label: 'ONT serial', aliases: ['ont', 'ontsn', 'serial', 'ontserialno'] },
+      { key: 'dropLengthM', label: 'Drop length m', aliases: ['droplength', 'drop', 'dropm'] },
+      { key: 'rxDbm', label: 'Rx dBm', aliases: ['rx', 'rxpower', 'rxlevel', 'dbm'] },
+      { key: 'connectedOn', label: 'Connected on', aliases: ['connectiondate', 'activationdate', 'activatedon', 'date'] },
+    ],
+  },
+}
+
+export const normHeader = v => String(v ?? '').toLowerCase().replace(/[^a-z0-9]/g, '')
+
+const S = v => (v == null ? '' : String(v).trim())
+const norm = normHeader
+const num = v => { const t = S(v); if (t === '') return null; const n = Number(t); return Number.isFinite(n) ? n : NaN }
+const yes = v => ['y', 'yes', 'true', '1', 't'].includes(S(v).toLowerCase())
+
+export const isUnverified = r => r?.verification === 'Unverified'
+
+function normFloorCode(v) {
+  const t = S(v).toUpperCase()
+  if (/^\d+$/.test(t)) return t.length === 1 ? `0${t}` : t
+  if (t === 'G' || t === 'GROUND') return 'GF'
+  if (t === 'B') return 'B1'
+  if (t === 'T' || t === 'TERRACE') return 'TR'
+  return t
+}
+function findTower(projectId, code) {
+  const c = S(code).toLowerCase()
+  return c ? _towers.find(t => t.projectId === projectId && t.code.toLowerCase() === c) ?? null : null
+}
+function findFloor(tower, raw) {
+  const c = normFloorCode(raw)
+  if (!c) return null
+  const floors = _floors.filter(f => f.towerId === tower.id)
+  const hit = floors.find(f => f.code.toUpperCase() === c) ?? floors.find(f => f.code.toUpperCase() === S(raw).toUpperCase())
+  if (hit) return hit
+  return c === 'GF' ? floors.find(f => f.code === 'FGF') ?? null : null
+}
+const findUnit = (tower, code) => _units.find(u => u.towerId === tower.id && u.code.toLowerCase() === S(code).toLowerCase()) ?? null
+
+const newCtx = () => ({ seen: new Set(), cover: new Map(), ponAdd: new Map(), fatAdd: new Map(), units: new Set(), customers: new Set(), ports: new Set() })
+const out = (status, reasons = [], warnings = [], extra = {}) => ({ status, reasons, warnings, changed: [], plan: null, ...extra })
+const diff = (changed, label, a, b) => { if (JSON.stringify(a) !== JSON.stringify(b)) changed.push(label) }
+
+// ── Records: generic access used by tagging, snapshots and undo ─────────
+
+function getRec(kind, id) {
+  switch (kind) {
+    case 'tower': return _towers.find(r => r.id === id) ?? null
+    case 'floor': return _floors.find(r => r.id === id) ?? null
+    case 'shaft': return _shafts.find(r => r.id === id) ?? null
+    case 'unit': return _units.find(r => r.id === id) ?? null
+    case 'fat': return _fats.find(r => r.id === id) ?? null
+    case 'port': return _fatPorts.find(r => r.id === id) ?? null
+    default: return null
+  }
+}
+function putRec(kind, id, rec) {
+  const f = r => (r.id === id ? rec : r)
+  const keep = r => r.id !== id
+  const m = rec ? f : null
+  if (kind === 'tower') _towers = m ? _towers.map(m) : _towers.filter(keep)
+  else if (kind === 'floor') _floors = m ? _floors.map(m) : _floors.filter(keep)
+  else if (kind === 'shaft') _shafts = m ? _shafts.map(m) : _shafts.filter(keep)
+  else if (kind === 'unit') _units = m ? _units.map(m) : _units.filter(keep)
+  else if (kind === 'fat') _fats = m ? _fats.map(m) : _fats.filter(keep)
+  else if (kind === 'port') _fatPorts = m ? _fatPorts.map(m) : _fatPorts.filter(keep)
+}
+function patchRec(kind, id, patch) {
+  const r = getRec(kind, id)
+  if (r) putRec(kind, id, { ...r, ...patch })
+}
+function snapOf(kind, id) {
+  if (kind === 'customer') return JSON.stringify(getCustomerFtth(id))
+  const r = getRec(kind, id)
+  if (!r) return null
+  if (kind === 'floor') { const { unitsCount, ...rest } = r; return JSON.stringify(rest) }
+  return JSON.stringify(r)
+}
+const getCustomerFtth = id => getAllCustomers().find(c => c.id === id)?.ftth ?? null
+const tagCreated = (kind, id, batchId) => patchRec(kind, id, { source: 'Import', importBatchId: batchId, verification: 'Unverified' })
+
+// bx = { batch, by, touch(kind,id,created) } — records first-touch snapshots.
+function makeBx(batch, by) {
+  return {
+    batch, by,
+    touch(kind, id, created = false) {
+      if (batch.changes.some(c => c.kind === kind && c.id === id)) return
+      batch.changes.push({ kind, id, before: created ? null : snapOf(kind, id), after: undefined })
+    },
+  }
+}
+function finalizeAfter(batch) {
+  batch.changes.forEach(c => { if (c.after === undefined) c.after = snapOf(c.kind, c.id) })
+}
+
+// ── Evaluators + appliers ───────────────────────────────────────────────
+
+function evalTower(pid, v, ctx) {
+  const reasons = [], warnings = [], changed = []
+  const code = S(v.towerCode).toUpperCase()
+  if (!TOWER_CODE_RE.test(code)) reasons.push('Tower code must be 1–4 letters or digits.')
+  let type = null
+  if (S(v.type)) {
+    const k = norm(v.type)
+    type = ['residential', 'commercial', 'mixed', 'tower'].includes(k) ? 'Tower' : ['villarow', 'villa'].includes(k) ? 'Villa-Row' : null
+    if (!type) reasons.push(`Unknown type "${S(v.type)}" (use Residential, Commercial, Mixed or Villa-Row).`)
+  }
+  let below = null
+  if (S(v.lowestFloor)) {
+    const k = norm(v.lowestFloor)
+    below = k === 'b2' ? 2 : k === 'b1' ? 1 : ['gf', 'g', 'fgf'].includes(k) ? 0 : NaN
+    if (Number.isNaN(below)) reasons.push(`Lowest floor "${S(v.lowestFloor)}" must be B2, B1 or GF.`)
+  }
+  const top = num(v.topFloor)
+  if (top == null) reasons.push('Top floor number is required.')
+  else if (!Number.isInteger(top) || top < 0 || top > 99) reasons.push('Top floor number must be a whole number 0–99.')
+  const terrace = S(v.hasTerrace) ? yes(v.hasTerrace) : null
+  if (reasons.length) return out('Error', reasons)
+  const key = `T|${code.toLowerCase()}`
+  if (ctx.seen.has(key)) return out('Duplicate', [`Tower ${code} appears earlier in the file.`])
+  ctx.seen.add(key)
+
+  const ex = findTower(pid, code)
+  const next = {
+    name: S(v.towerName) || ex?.name || `Tower ${code}`, type: type ?? ex?.type ?? 'Tower',
+    floorsBelow: below ?? ex?.floorsBelow ?? 0, floorsAbove: top, hasTerrace: terrace ?? ex?.hasTerrace ?? false,
+  }
+  if (!ex) return out('New', [], warnings, { plan: { tower: { projectId: pid, code, ...next } } })
+  diff(changed, 'Name', ex.name, next.name); diff(changed, 'Type', ex.type, next.type)
+  diff(changed, 'Floors below', ex.floorsBelow, next.floorsBelow); diff(changed, 'Top floor', ex.floorsAbove, next.floorsAbove)
+  diff(changed, 'Terrace', !!ex.hasTerrace, next.hasTerrace)
+  const missing = planFloors({ ...ex, type: next.type }, next).toCreate.length
+  if (missing) changed.push(`+${missing} floor(s)`)
+  if (next.floorsAbove < ex.floorsAbove) warnings.push('Existing higher floors are kept (never deleted by import).')
+  return changed.length ? out('Update', [], warnings, { changed, plan: { ex, next } }) : out('Unchanged', ['No differences from the current tower.'], warnings)
+}
+function applyTower(plan, bx) {
+  let tower
+  if (plan.tower) {
+    tower = saveTower({ ...plan.tower, status: 'Planned' })
+    bx.touch('tower', tower.id, true); tagCreated('tower', tower.id, bx.batch.id)
+  } else {
+    bx.touch('tower', plan.ex.id)
+    tower = saveTower({ ...plan.ex, ...plan.next })
+  }
+  const gen = generateFloors(tower.id, { floorsBelow: tower.floorsBelow, floorsAbove: tower.floorsAbove, hasTerrace: tower.hasTerrace })
+  gen.created.forEach(f => { bx.touch('floor', f.id, true); tagCreated('floor', f.id, bx.batch.id) })
+  return !plan.tower
+}
+
+function evalUnit(pid, v, ctx) {
+  const reasons = [], warnings = [], changed = []
+  const tower = findTower(pid, v.towerCode)
+  if (!S(v.towerCode)) reasons.push('Tower code is required.')
+  else if (!tower) reasons.push(`Tower "${S(v.towerCode)}" does not exist in this project (V10) — import it first.`)
+  const floor = tower ? findFloor(tower, v.floorCode) : null
+  if (tower && !S(v.floorCode)) reasons.push('Floor code is required.')
+  else if (tower && !floor) reasons.push(`Floor "${S(v.floorCode)}" does not exist in tower ${tower.code} (V10).`)
+  const code = S(v.unitCode)
+  if (!code) reasons.push('Unit code is required.')
+  let type = 'Flat'
+  if (S(v.unitType)) {
+    const k = norm(v.unitType)
+    type = k === 'villa' ? 'Flat' : UNIT_TYPES.find(t => norm(t) === k) ?? null
+    if (!type) reasons.push(`Unknown unit type "${S(v.unitType)}".`)
+  }
+  const drop = num(v.estDropLengthM)
+  if (Number.isNaN(drop) || (drop != null && drop < 0)) reasons.push('Est. drop length must be a positive number of metres.')
+  if (reasons.length) return out('Error', reasons)
+  if (S(v.shaftCode) && !_shafts.some(s => s.towerId === tower.id && s.code.toLowerCase() === S(v.shaftCode).toLowerCase())) warnings.push(`Shaft ${S(v.shaftCode)} not found in tower ${tower.code}; ignored.`)
+  if (drop != null && drop > _settings.maxDropLengthM) warnings.push(`Est. drop ${drop} m is above the ${_settings.maxDropLengthM} m limit.`)
+  const key = `U|${tower.id}|${code.toLowerCase()}`
+  if (ctx.seen.has(key)) return out('Duplicate', [`Unit ${code} appears earlier in the file.`], warnings)
+  ctx.seen.add(key)
+
+  const ex = findUnit(tower, code)
+  if (ex && ex.floorId !== floor.id) return out('Error', [`Unit ${ex.code} already exists on floor ${getFloor(ex.floorId)?.code} of tower ${tower.code}.`], warnings)
+  if (!ex) return out('New', [], warnings, { plan: { floor, code, type, drop } })
+  diff(changed, 'Type', ex.type, type)
+  if (drop != null) diff(changed, 'Est. drop', ex.estDropLengthM, drop)
+  return changed.length ? out('Update', [], warnings, { changed, plan: { ex, type, drop } }) : out('Unchanged', ['No differences from the current unit.'], warnings)
+}
+function applyUnit(plan, bx) {
+  if (plan.ex) {
+    bx.touch('unit', plan.ex.id)
+    saveUnit({ ...plan.ex, type: plan.type, ...(plan.drop != null ? { estDropLengthM: plan.drop } : {}) })
+    return true
+  }
+  const cover = _fats.find(f => f.towerId === plan.floor.towerId && f.status !== 'Retired' && f.servedFloorIds.includes(plan.floor.id))
+  const unit = saveUnit({
+    floorId: plan.floor.id, code: plan.code, type: plan.type, status: 'Passed',
+    ...(cover ? { coveringFatId: cover.id } : {}),
+    ...(plan.drop != null ? { estDropLengthM: plan.drop } : cover ? { estDropLengthM: estDropFor(plan.code) } : {}),
+  })
+  bx.touch('unit', unit.id, true); tagCreated('unit', unit.id, bx.batch.id)
+  return false
+}
+
+function parseDucts(raw, reasons) {
+  const t = S(raw)
+  if (!t) return null
+  return t.split(/[;,]/).map(p => p.trim()).filter(Boolean).map(p => {
+    const [size, use] = p.split(':').map(x => x.trim())
+    const sizeMm = Number(size), u = String(use ?? '').toUpperCase()
+    if (!DUCT_SIZES_MM.includes(sizeMm) || !DUCT_USES.includes(u)) reasons.push(`Duct "${p}" must be size:use with size ${DUCT_SIZES_MM.join('/')} and use ${DUCT_USES.join('/')}.`)
+    return { sizeMm, use: u }
+  })
+}
+function evalShaft(pid, v, ctx) {
+  const reasons = [], changed = []
+  const tower = findTower(pid, v.towerCode)
+  if (!tower) reasons.push(`Tower "${S(v.towerCode)}" does not exist in this project (V10).`)
+  const code = S(v.shaftCode).toUpperCase()
+  if (!/^[A-Z][A-Z0-9]{0,3}$/.test(code)) reasons.push('Shaft code is required (e.g. S1, H1).')
+  let type = null
+  if (S(v.type)) {
+    const k = norm(v.type)
+    type = SHAFT_TYPES.find(t => norm(t) === k) ?? (['vertical', 'lv', 'lvvertical'].includes(k) ? 'LV vertical' : ['ill', 'illdedicated'].includes(k) ? 'ILL-dedicated' : null)
+    if (!type) reasons.push(`Unknown shaft type "${S(v.type)}".`)
+  }
+  const from = tower ? findFloor(tower, v.fromFloor) : null
+  const to = tower ? findFloor(tower, v.toFloor) : null
+  if (tower && !from) reasons.push(`From floor "${S(v.fromFloor)}" does not exist in tower ${tower.code}.`)
+  if (tower && !to) reasons.push(`To floor "${S(v.toFloor)}" does not exist in tower ${tower.code}.`)
+  if (from && to && from.seq > to.seq) reasons.push('"To" floor must be at or above the "From" floor.')
+  const ducts = parseDucts(v.ducts, reasons)
+  if (reasons.length) return out('Error', reasons)
+  const key = `S|${tower.id}|${code}`
+  if (ctx.seen.has(key)) return out('Duplicate', [`Shaft ${code} appears earlier in the file.`])
+  ctx.seen.add(key)
+  const ex = _shafts.find(s => s.towerId === tower.id && s.code.toLowerCase() === code.toLowerCase())
+  const next = { type: type ?? ex?.type ?? 'LV vertical', floorFromId: from.id, floorToId: to.id, ducts: ducts ?? ex?.ducts ?? [] }
+  if (!ex) return out('New', [], [], { plan: { tower, code, next } })
+  diff(changed, 'Type', ex.type, next.type); diff(changed, 'From floor', ex.floorFromId, next.floorFromId)
+  diff(changed, 'To floor', ex.floorToId, next.floorToId); diff(changed, 'Ducts', ex.ducts, next.ducts)
+  return changed.length ? out('Update', [], [], { changed, plan: { ex, tower, code, next } }) : out('Unchanged', ['No differences from the current shaft.'])
+}
+function applyShaft(plan, bx) {
+  if (plan.ex) {
+    bx.touch('shaft', plan.ex.id)
+    saveShaft({ ...plan.ex, ...plan.next })
+    return true
+  }
+  const s = saveShaft({ towerId: plan.tower.id, code: plan.code, ...plan.next, photoName: null })
+  bx.touch('shaft', s.id, true); tagCreated('shaft', s.id, bx.batch.id)
+  return false
+}
+
+function parseCovers(tower, raw, mount, reasons) {
+  const ids = new Set([mount.id])
+  S(raw).split(',').map(p => p.trim()).filter(Boolean).forEach(part => {
+    const range = part.match(/^([A-Za-z0-9]+)\s*[-–]\s*([A-Za-z0-9]+)$/)
+    if (range) {
+      const a = findFloor(tower, range[1]), b = findFloor(tower, range[2])
+      if (!a || !b) { reasons.push(`Covers floors "${part}": floor not found in tower ${tower.code}.`); return }
+      _floors.filter(f => f.towerId === tower.id && f.seq >= Math.min(a.seq, b.seq) && f.seq <= Math.max(a.seq, b.seq)).forEach(f => ids.add(f.id))
+    } else {
+      const f = findFloor(tower, part)
+      if (!f) reasons.push(`Covers floors: floor "${part}" not found in tower ${tower.code}.`)
+      else ids.add(f.id)
+    }
+  })
+  return [...ids]
+}
+function resolvePon(pid, label) {
+  const k = norm(label)
+  if (!k) return null
+  const all = getProjectPonPorts(pid)
+  const exact = all.filter(p => norm(p.label) === k)
+  if (exact.length === 1) return exact[0]
+  const part = all.filter(p => norm(p.label).includes(k))
+  return part.length === 1 ? part[0] : null
+}
+function evalFat(pid, v, ctx, rowNo = 0) {
+  const reasons = [], warnings = [], changed = []
+  const tower = findTower(pid, v.towerCode)
+  if (!tower) reasons.push(`Tower "${S(v.towerCode)}" does not exist in this project (V10).`)
+  const mount = tower ? findFloor(tower, v.floorCode) : null
+  if (tower && !mount) reasons.push(`Floor "${S(v.floorCode)}" does not exist in tower ${tower.code} (V10).`)
+  const shaft = tower ? _shafts.find(s => s.towerId === tower.id && s.code.toLowerCase() === S(v.shaftCode).toLowerCase()) : null
+  if (tower && !shaft) reasons.push(`Shaft "${S(v.shaftCode)}" does not exist in tower ${tower.code}.`)
+  const ratio = S(v.ratio) || '1:16'
+  if (!FAT_RATIOS.includes(ratio)) reasons.push(`Ratio "${ratio}" must be one of ${FAT_RATIOS.join(', ')}.`)
+  const ports = num(v.ports)
+  if (ports == null) reasons.push('Ports is required.')
+  else if (!FAT_PHYSICAL_PORTS.includes(ports)) reasons.push('Ports must be 8, 16 or 32.')
+  let status = 'Planned'
+  if (S(v.status)) {
+    status = FAT_STATUSES.find(s => norm(s) === norm(v.status)) ?? null
+    if (!status || !['Planned', 'Installed', 'Active'].includes(status)) reasons.push(`Status "${S(v.status)}" must be Planned, Installed or Active.`)
+  }
+  if (reasons.length) return out('Error', reasons)
+  if (status === 'Active') { status = 'Installed'; warnings.push('Active needs geo, photo and a power reading — imported as Installed.') }
+  const served = parseCovers(tower, v.covers, mount, reasons)
+  if (reasons.length) return out('Error', reasons, warnings)
+
+  const legacy = S(v.legacyName)
+  const atLoc = _fats.filter(f => f.towerId === tower.id && f.shaftId === shaft.id && f.mountFloorId === mount.id && f.status !== 'Retired')
+  const ex = legacy ? atLoc.find(f => norm(f.legacyName) === norm(legacy)) ?? null : atLoc.length === 1 ? atLoc[0] : null
+  const key = `F|${tower.id}|${shaft.id}|${mount.id}|${legacy ? norm(legacy) : ''}`
+  if (legacy && ctx.seen.has(key)) return out('Duplicate', [`FAT "${legacy}" appears earlier in the file.`], warnings)
+  if (!legacy && ex && ctx.seen.has(key)) return out('Duplicate', ['This FAT location appears earlier in the file.'], warnings)
+  const capacity = Math.min(ratioOutputs(ratio), ports)
+  if (ex) {
+    const used = _fatPorts.filter(p => p.fatId === ex.id && isUsed(p)).length
+    if (capacity < used) return out('Error', [`Capacity ${capacity} is below the ${used} used port(s) on ${ex.code} (V1).`], warnings)
+  }
+  let pon = null
+  if (S(v.ponLabel)) {
+    pon = resolvePon(pid, v.ponLabel)
+    if (!pon) warnings.push(`PON "${S(v.ponLabel)}" not found — FAT left unlinked.`)
+    else {
+      const load = ponLoad(pon.id)
+      if (load && load.used + (ctx.ponAdd.get(pon.id) ?? 0) >= load.cap) return out('Error', [`${pon.label} is at its ${load.cap}-port capacity.`], warnings)
+    }
+  }
+  try { applyCoverage({ id: ex?.id ?? '__new', towerId: tower.id, servedFloorIds: served }, { dry: true }) } catch (e) { return out('Error', [e.message], warnings) }
+  const clash = served.find(id => ctx.cover.has(id) && ctx.cover.get(id) !== rowNo)
+  if (clash) return out('Error', [`Floor ${getFloor(clash)?.code} is already covered by an earlier row in this file.`], warnings)
+  served.forEach(id => ctx.cover.set(id, rowNo))
+  ctx.seen.add(key)
+
+  const next = {
+    splitterRatio: ratio, physicalPorts: ports, status, servedFloorIds: served,
+    linkedPonPortId: pon?.id ?? (ex?.linkedPonPortId ?? null), linkedS1Label: S(v.splitterLabel) || ex?.linkedS1Label || '', legacyName: legacy || ex?.legacyName || '',
+  }
+  if (!ex) return out('New', [], warnings, { plan: { tower, shaft, mount, next } })
+  diff(changed, 'Ratio', ex.splitterRatio, next.splitterRatio); diff(changed, 'Ports', ex.physicalPorts, next.physicalPorts)
+  if (S(v.status)) diff(changed, 'Status', ex.status, next.status)
+  diff(changed, 'Covers floors', [...ex.servedFloorIds].sort(), [...next.servedFloorIds].sort())
+  diff(changed, 'PON link', ex.linkedPonPortId, next.linkedPonPortId); diff(changed, 'Splitter label', ex.linkedS1Label, next.linkedS1Label)
+  diff(changed, 'Legacy name', ex.legacyName, next.legacyName)
+  return changed.length ? out('Update', [], warnings, { changed, plan: { ex, tower, shaft, mount, next } }) : out('Unchanged', [`No differences from ${ex.code}.`], warnings)
+}
+function applyFat(plan, bx) {
+  const served = new Set(plan.next.servedFloorIds)
+  _units.filter(u => u.towerId === plan.tower.id && (served.has(u.floorId) || (plan.ex && u.coveringFatId === plan.ex.id))).forEach(u => bx.touch('unit', u.id))
+  if (plan.ex) {
+    bx.touch('fat', plan.ex.id)
+    saveFat({ ...plan.ex, ...plan.next }, bx.by)
+    return true
+  }
+  const fat = saveFat({
+    towerId: plan.tower.id, shaftId: plan.shaft.id, mountFloorId: plan.mount.id, splitterStage: 'S2',
+    geo: { lat: null, lng: null }, photoName: null, ...plan.next,
+  }, bx.by)
+  bx.touch('fat', fat.id, true); tagCreated('fat', fat.id, bx.batch.id)
+  return false
+}
+
+function resolveFatRef(pid, tower, ref) {
+  const k = norm(ref)
+  const fats = _fats.filter(f => f.towerId === tower.id && f.status !== 'Retired')
+  const byCode = fats.filter(f => norm(f.code) === k || norm(f.shortLabel) === k)
+  if (byCode.length === 1) return { fat: byCode[0] }
+  const byLegacy = fats.filter(f => f.legacyName && norm(f.legacyName) === k)
+  if (byLegacy.length === 1) return { fat: byLegacy[0] }
+  if (byLegacy.length > 1) return { reason: `Legacy FAT name "${ref}" matches ${byLegacy.length} FATs in tower ${tower.code}.` }
+  return { reason: `FAT "${ref}" not found in tower ${tower.code}.` }
+}
+function resolveCustomer(ref) {
+  const t = S(ref)
+  if (!t) return { error: 'Customer ID or name is required.' }
+  const all = getAllCustomers()
+  const byId = all.find(c => String(c.id).toLowerCase() === t.toLowerCase())
+  if (byId) return { customer: byId }
+  const exact = all.filter(c => norm(c.name) === norm(t))
+  if (exact.length === 1) return { customer: exact[0] }
+  if (exact.length > 1) return { reason: `Customer name "${t}" matches ${exact.length} customers.` }
+  const part = all.filter(c => norm(c.name).includes(norm(t)))
+  if (part.length) return { reason: `Customer name "${t}" is not unique — ${part.length} customer(s) partially match.` }
+  return { legacy: t }
+}
+function evalConnection(pid, v, ctx) {
+  const warnings = []
+  const E = (...r) => out('Error', r, warnings)
+  const tower = findTower(pid, v.towerCode)
+  if (!tower) return E(`Tower "${S(v.towerCode)}" does not exist in this project (V10).`)
+  const floor = findFloor(tower, v.floorCode)
+  if (!floor) return E(`Floor "${S(v.floorCode)}" does not exist in tower ${tower.code} (V10).`)
+  const unit = findUnit(tower, v.unitCode)
+  if (!unit) return out('Unmatched', [`Unit ${S(v.unitCode)} not found in tower ${tower.code}.`], warnings, { kind: 'unit' })
+  if (unit.floorId !== floor.id) return E(`Unit ${unit.code} is on floor ${getFloor(unit.floorId)?.code}, not ${floor.code}.`)
+  if (!S(v.fatRef)) return E('FAT code or legacy FAT name is required.')
+  const fr = resolveFatRef(pid, tower, S(v.fatRef))
+  if (!fr.fat) return out('Unmatched', [fr.reason], warnings, { kind: 'fat' })
+  const fat = fr.fat
+  const portNo = num(v.portNo)
+  if (portNo == null || !Number.isInteger(portNo) || portNo < 1) return E('Port no is required (a whole number).')
+  if (portNo > fat.portCapacity) return E(`Port ${portNo} is outside ${fat.code}'s ${fat.portCapacity} ports.`)
+  const port = _fatPorts.find(p => p.fatId === fat.id && p.portNo === portNo)
+  if (!port) return E(`Port ${portNo} not found on ${fat.code}.`)
+  const cr = resolveCustomer(v.customerRef)
+  if (cr.error) return E(cr.error)
+  if (cr.reason) return out('Unmatched', [cr.reason], warnings, { kind: 'customer' })
+  if (cr.legacy) warnings.push(`"${cr.legacy}" is not in the customer list — kept as a legacy name on the port.`)
+  const customerId = cr.customer?.id ?? null
+  const drop = num(v.dropLengthM), rx = num(v.rxDbm)
+  if (Number.isNaN(drop) || (drop != null && drop < 0)) return E('Drop length must be a positive number of metres.')
+  if (Number.isNaN(rx)) return E('Rx dBm must be a number (e.g. -19.5).')
+  if (drop != null && drop > _settings.maxDropLengthM) warnings.push(`Drop ${drop} m is over ${_settings.maxDropLengthM} m — imported with reason "Imported".`)
+
+  const pkey = `${fat.id}|${portNo}`
+  if (ctx.ports.has(pkey)) return out('Duplicate', [`Port ${portNo} of ${fat.code} appears earlier in the file.`], warnings)
+  if (isUsed(port)) {
+    if (port.unitId === unit.id && (!customerId || port.customerId === customerId || (!port.customerId && !!cr.legacy))) {
+      return out('Unchanged', [`Already connected: ${fat.code} port ${portNo} serves ${unit.code}.`], warnings)
+    }
+    return E(`${fat.code} port ${portNo} is already ${port.state} (V3).`)
+  }
+  if (port.state === 'Faulty') return E(`${fat.code} port ${portNo} is Faulty.`)
+  if (port.state === 'Reserved' && port.unitId && port.unitId !== unit.id) return E(`${fat.code} port ${portNo} is reserved for another unit.`)
+  if (ctx.units.has(unit.id)) return out('Duplicate', [`Unit ${unit.code} appears earlier in the file.`], warnings)
+  if (customerId && ctx.customers.has(customerId)) return out('Duplicate', [`Customer ${cr.customer.name} appears earlier in the file.`], warnings)
+  try { checkUnitServed(fat, unit.id) } catch (e) { return E(e.message) }
+  try { checkNotAlreadyHeld(port.id, { unitId: unit.id, customerId }) } catch (e) { return E(e.message) }
+  if (port.state === 'Free' && getFatUsage(fat.id).used + (ctx.fatAdd.get(fat.id) ?? 0) >= fat.portCapacity) return E(`${fat.code} is full (V1).`)
+  const load = ponLoad(fat.linkedPonPortId)
+  if (load && load.used + (ctx.ponAdd.get(fat.linkedPonPortId) ?? 0) >= load.cap) return E(`${load.label} is at its ${load.cap}-port capacity.`)
+
+  ctx.ports.add(pkey); ctx.units.add(unit.id)
+  if (customerId) ctx.customers.add(customerId)
+  ctx.fatAdd.set(fat.id, (ctx.fatAdd.get(fat.id) ?? 0) + 1)
+  if (fat.linkedPonPortId) ctx.ponAdd.set(fat.linkedPonPortId, (ctx.ponAdd.get(fat.linkedPonPortId) ?? 0) + 1)
+  return out('New', [], warnings, { plan: { fat, port, unit, customer: cr.customer ?? null, legacy: cr.legacy ?? '', drop, rx, ont: S(v.ontSerial), connectedOn: S(v.connectedOn) } })
+}
+function applyConnection(plan, bx) {
+  const { fat, port, unit, customer } = plan
+  bx.touch('port', port.id); bx.touch('unit', unit.id)
+  if (customer) bx.touch('customer', customer.id)
+  const reason = `Imported${plan.connectedOn ? ` (connected on ${plan.connectedOn})` : ''}`
+  activatePort(port.id, {
+    customerId: customer?.id ?? null, customerName: plan.legacy, unitId: unit.id,
+    dropLengthM: plan.drop, ontSerial: plan.ont, rxDbm: plan.rx, reason,
+  }, bx.by)
+  patchRec('port', port.id, { source: 'Import', importBatchId: bx.batch.id, verification: 'Unverified' })
+  if (customer) updateCustomer(customer.id, { ftth: { projectId: fat.projectId, unitId: unit.id, fatId: fat.id, portId: port.id } })
+  return false
+}
+
+const EVAL = { towers: evalTower, units: evalUnit, shafts: evalShaft, fats: evalFat, connections: evalConnection }
+const APPLY = { towers: applyTower, units: applyUnit, shafts: applyShaft, fats: applyFat, connections: applyConnection }
+
+// ── Dry run / batch / commit ────────────────────────────────────────────
+
+const STATUS_KEYS = ['New', 'Update', 'Unchanged', 'Duplicate', 'Error', 'Unmatched']
+const countStatuses = results => Object.fromEntries(STATUS_KEYS.map(k => [k, results.filter(r => r.status === k).length]))
+
+// rows: [{ rowNo, values }]. Never writes.
+export function dryRunImport(projectId, type, rows) {
+  if (!EVAL[type]) throw new Error('Unknown import type.')
+  const ctx = newCtx()
+  const results = rows.map(r => {
+    let ev
+    try { ev = EVAL[type](projectId, r.values, ctx, r.rowNo) } catch (e) { ev = out('Error', [e.message]) }
+    return { rowNo: r.rowNo, values: r.values, ...ev }
+  })
+  return { results, counts: countStatuses(results) }
+}
+
+export function startImportBatch(projectId, type, fileName, by = 'System') {
+  if (!EVAL[type]) throw new Error('Unknown import type.')
+  if (!getFtthProject(projectId)) throw new Error('Project not found.')
+  const batch = {
+    id: `IB-${String(_importBatches.length + 1).padStart(3, '0')}`, projectId, type, fileName: fileName || 'import.xlsx',
+    by, at: nowIso(), status: 'In progress', counts: { created: 0, updated: 0, skipped: 0, unmatched: 0 }, changes: [],
+  }
+  _importBatches = [..._importBatches, batch]
+  _batchCtx[batch.id] = newCtx()
+  notify()
+  return batch
+}
+
+// Writes one chunk of rows. Each row is evaluated again against the live store.
+export function importChunk(batchId, items, by = 'System') {
+  const batch = _importBatches.find(b => b.id === batchId)
+  if (!batch || batch.status !== 'In progress') throw new Error('Import batch is not open.')
+  const ctx = _batchCtx[batchId]
+  const bx = makeBx(batch, by)
+  const done = []
+  _muteAudit = true
+  try {
+    items.forEach(({ rowNo, values }) => {
+      let ev
+      try { ev = EVAL[batch.type](batch.projectId, values, ctx, rowNo) } catch (e) { ev = out('Error', [e.message]) }
+      if (ev.status === 'New' || ev.status === 'Update') {
+        try {
+          const updated = APPLY[batch.type](ev.plan, bx)
+          batch.counts[updated ? 'updated' : 'created'] += 1
+          ev = { ...ev, plan: null, applied: true }
+        } catch (e) { ev = out('Error', [e.message]) }
+      }
+      if (ev.status === 'Unmatched') {
+        batch.counts.unmatched += 1
+        _importQueue = [..._importQueue, { id: newId(), projectId: batch.projectId, batchId, rowNo, type: batch.type, values, reason: ev.reasons[0], kind: ev.kind, createdAt: nowIso() }]
+      } else if (!ev.applied) batch.counts.skipped += 1
+      done.push({ rowNo, status: ev.applied ? 'Imported' : ev.status, reasons: ev.reasons })
+    })
+  } finally { _muteAudit = false }
+  _importBatches = _importBatches.map(b => (b.id === batchId ? { ...batch, counts: { ...batch.counts } } : b))
+  notify()
+  return done
+}
+
+export function finishImportBatch(batchId, by = 'System') {
+  const batch = _importBatches.find(b => b.id === batchId)
+  if (!batch) throw new Error('Import batch not found.')
+  finalizeAfter(batch)
+  const done = { ...batch, status: 'Completed', finishedAt: nowIso() }
+  _importBatches = _importBatches.map(b => (b.id === batchId ? done : b))
+  delete _batchCtx[batchId]
+  notify()
+  const c = done.counts
+  logAudit({ action: 'Create', module: 'FTTH', details: `Imported ${IMPORT_TYPES[done.type].label} from ${done.fileName} into ${getFtthProject(done.projectId)?.code} (batch ${done.id}): ${c.created} created, ${c.updated} updated, ${c.skipped} skipped, ${c.unmatched} unmatched — by ${by}` })
+  return done
+}
+
+export function getImportBatches(projectId) {
+  return _importBatches.filter(b => b.projectId === projectId).sort((a, b) => b.at.localeCompare(a.at))
+}
+export function getImportBatch(id) { return _importBatches.find(b => b.id === id) ?? null }
+export function getImportQueue(projectId) { return _importQueue.filter(q => q.projectId === projectId) }
+
+const KIND_LABEL = { tower: 'Tower', floor: 'Floor', shaft: 'Shaft', unit: 'Unit', fat: 'FAT', port: 'Port', customer: 'Customer' }
+function describeRec(kind, id) {
+  const r = getRec(kind, id)
+  if (!r) return KIND_LABEL[kind]
+  if (kind === 'port') return `${getFat(r.fatId)?.code ?? 'FAT'} port ${r.portNo}`
+  return `${KIND_LABEL[kind]} ${r.code ?? ''}`.trim()
+}
+
+// An undo is only offered when nothing the batch wrote has changed since.
+export function canUndoImportBatch(batchId) {
+  const b = getImportBatch(batchId)
+  if (!b) return { ok: false, reason: 'Batch not found.' }
+  if (b.status === 'Undone') return { ok: false, reason: 'Already undone.' }
+  if (b.status !== 'Completed') return { ok: false, reason: 'Batch is not finished.' }
+  if (!b.changes.length) return { ok: false, reason: 'This batch changed nothing.' }
+  const ids = new Set(b.changes.map(c => `${c.kind}:${c.id}`))
+  for (const c of b.changes) {
+    if (snapOf(c.kind, c.id) !== c.after) return { ok: false, reason: `${describeRec(c.kind, c.id)} changed after the import.` }
+    if (c.before !== null) continue
+    if (c.kind === 'fat' && _fatPorts.some(p => p.fatId === c.id && isUsed(p))) return { ok: false, reason: `${describeRec('fat', c.id)} already has used ports.` }
+    if (c.kind === 'unit' && _fatPorts.some(p => p.unitId === c.id && isUsed(p))) return { ok: false, reason: `${describeRec('unit', c.id)} already has a port.` }
+    if (c.kind === 'tower' && (_units.some(u => u.towerId === c.id && !ids.has(`unit:${u.id}`)) || _shafts.some(s => s.towerId === c.id && !ids.has(`shaft:${s.id}`)) || _fats.some(f => f.towerId === c.id && !ids.has(`fat:${f.id}`)))) return { ok: false, reason: `${describeRec('tower', c.id)} has records that were not part of this batch.` }
+    if (c.kind === 'floor' && _units.some(u => u.floorId === c.id && !ids.has(`unit:${u.id}`))) return { ok: false, reason: `${describeRec('floor', c.id)} has units that were not part of this batch.` }
+    if (c.kind === 'shaft' && _fats.some(f => f.shaftId === c.id && !ids.has(`fat:${f.id}`))) return { ok: false, reason: `${describeRec('shaft', c.id)} has FATs that were not part of this batch.` }
+  }
+  return { ok: true, reason: '' }
+}
+
+export function undoImportBatch(batchId, by = 'System') {
+  const chk = canUndoImportBatch(batchId)
+  if (!chk.ok) throw new Error(chk.reason)
+  const b = getImportBatch(batchId)
+  ;[...b.changes].reverse().forEach(c => {
+    if (c.kind === 'customer') { updateCustomer(c.id, { ftth: c.before ? JSON.parse(c.before) : null }); return }
+    const cur = getRec(c.kind, c.id)
+    if (c.before === null) {
+      if (c.kind === 'fat') {
+        _fatPorts = _fatPorts.filter(p => p.fatId !== c.id)
+        _units = _units.map(u => (u.coveringFatId === c.id ? { ...u, coveringFatId: null, estDropLengthM: null } : u))
+      }
+      if (c.kind === 'tower') { _floors = _floors.filter(f => f.towerId !== c.id); _shafts = _shafts.filter(s => s.towerId !== c.id) }
+      putRec(c.kind, c.id, null)
+      return
+    }
+    const before = JSON.parse(c.before)
+    if (c.kind === 'floor') before.unitsCount = cur?.unitsCount ?? 0
+    putRec(c.kind, c.id, before)
+    if (c.kind === 'fat') {
+      const have = _fatPorts.filter(p => p.fatId === c.id)
+      _fatPorts = _fatPorts.filter(p => p.fatId !== c.id || p.portNo <= before.portCapacity)
+      const add = []
+      for (let n = have.length + 1; n <= before.portCapacity; n++) add.push(mkPort(c.id, n))
+      if (add.length) _fatPorts = [..._fatPorts, ...add]
+    }
+  })
+  _towers.forEach(t => syncFloorCounts(t.id))
+  _importBatches = _importBatches.map(x => (x.id === batchId ? { ...x, status: 'Undone', undoneAt: nowIso(), undoneBy: by } : x))
+  notify()
+  logAudit({ action: 'Delete', module: 'FTTH', details: `Undid import batch ${batchId} (${IMPORT_TYPES[b.type].label}, ${b.fileName}): reverted ${b.changes.length} record(s) — by ${by}` })
+}
+
+// ── Unmatched queue ─────────────────────────────────────────────────────
+
+export function getQueueRowContext(queueId) {
+  const row = _importQueue.find(q => q.id === queueId)
+  if (!row) return null
+  const tower = findTower(row.projectId, row.values.towerCode)
+  const floor = tower ? findFloor(tower, row.values.floorCode) : null
+  const fats = floor ? _fats.filter(f => f.towerId === tower.id && f.status !== 'Retired' && f.servedFloorIds.includes(floor.id)) : []
+  return { row, tower, floor, fats }
+}
+
+function runQueueRow(row, patch, by, what) {
+  const v = { ...row.values, ...patch }
+  const ev = evalConnection(row.projectId, v, newCtx())
+  if (ev.status === 'Unmatched' || ev.status === 'Error') throw new Error(ev.reasons[0])
+  const batch = _importBatches.find(b => b.id === row.batchId) ?? { id: row.batchId, changes: [] }
+  const bx = makeBx(batch, by)
+  _muteAudit = true
+  try {
+    if (ev.status === 'New') APPLY.connections(ev.plan, bx)
+  } finally { _muteAudit = false }
+  finalizeAfter(batch)
+  _importQueue = _importQueue.filter(q => q.id !== row.id)
+  if (batch.counts) batch.counts = { ...batch.counts }
+  _importBatches = _importBatches.map(b => (b.id === batch.id ? { ...batch } : b))
+  notify()
+  logAudit({ action: 'Edit', module: 'FTTH', details: `Unmatched import row ${row.rowNo} (${row.values.unitCode}) resolved — ${what} — by ${by}` })
+  return ev.status
+}
+
+export function matchQueueFat(queueId, fatId, by = 'System') {
+  const row = _importQueue.find(q => q.id === queueId)
+  const fat = getFat(fatId)
+  if (!row || !fat) throw new Error('Row or FAT not found.')
+  return runQueueRow(row, { fatRef: fat.code }, by, `matched to FAT ${fat.code}`)
+}
+export function matchQueueCustomer(queueId, customerId, by = 'System') {
+  const row = _importQueue.find(q => q.id === queueId)
+  const c = getAllCustomers().find(x => x.id === customerId)
+  if (!row || !c) throw new Error('Row or customer not found.')
+  return runQueueRow(row, { customerRef: c.id }, by, `matched to customer ${c.name}`)
+}
+export function createQueueUnit(queueId, by = 'System') {
+  const row = _importQueue.find(q => q.id === queueId)
+  if (!row) throw new Error('Row not found.')
+  const ctx = getQueueRowContext(queueId)
+  if (!ctx.tower || !ctx.floor) throw new Error('Tower or floor of this row does not exist.')
+  const batch = _importBatches.find(b => b.id === row.batchId)
+  const bx = makeBx(batch ?? { id: row.batchId, changes: [] }, by)
+  _muteAudit = true
+  try { applyUnit(evalUnit(row.projectId, { towerCode: row.values.towerCode, floorCode: row.values.floorCode, unitCode: row.values.unitCode }, newCtx()).plan, bx) } finally { _muteAudit = false }
+  finalizeAfter(bx.batch)
+  _importBatches = _importBatches.map(b => (b.id === bx.batch.id ? { ...bx.batch } : b))
+  logAudit({ action: 'Create', module: 'FTTH', details: `Created unit ${row.values.unitCode} from unmatched import row ${row.rowNo} — by ${by}` })
+  try {
+    runQueueRow(row, {}, by, 'unit created, then connected')
+    return { connected: true, message: 'Unit created and the connection imported.' }
+  } catch (e) {
+    const ev = evalConnection(row.projectId, row.values, newCtx())
+    _importQueue = _importQueue.map(q => (q.id === row.id ? { ...q, reason: e.message, kind: ev.kind ?? 'fat' } : q))
+    notify()
+    return { connected: false, message: `Unit created. ${e.message}` }
+  }
+}
+export function discardQueueRow(queueId, by = 'System') {
+  const row = _importQueue.find(q => q.id === queueId)
+  if (!row) return
+  _importQueue = _importQueue.filter(q => q.id !== queueId)
+  notify()
+  logAudit({ action: 'Delete', module: 'FTTH', details: `Discarded unmatched import row ${row.rowNo} (${row.values.unitCode}) of batch ${row.batchId} — by ${by}` })
+}
+
+// ── Verified / Unverified ───────────────────────────────────────────────
+
+export function markVerified(kind, id, by = 'System') {
+  const rec = getRec(kind, id)
+  if (!rec) throw new Error('Record not found.')
+  if (!['fat', 'unit', 'port'].includes(kind)) throw new Error('Only FATs, ports and units can be marked verified.')
+  const at = nowIso()
+  patchRec(kind, id, { verification: 'Verified', verifiedAt: at, verifiedBy: by })
+  if (kind === 'fat') _fatPorts = _fatPorts.map(p => (p.fatId === id && p.verification === 'Unverified' ? { ...p, verification: 'Verified' } : p))
+  notify()
+  logAudit({ action: 'Edit', module: 'FTTH', details: `Marked ${kind === 'fat' ? `FAT ${rec.code}` : kind === 'unit' ? `unit ${rec.code}` : `port ${rec.portNo}`} as verified by ${by}` })
+}
+
+export function getDataQuality(projectId) {
+  const fats = _fats.filter(f => f.projectId === projectId && f.status !== 'Retired')
+  const fatIds = new Set(fats.map(f => f.id))
+  const usedPorts = _fatPorts.filter(p => fatIds.has(p.fatId) && isUsed(p))
+  const fatVerified = fats.filter(f => !isUnverified(f)).length
+  const portVerified = usedPorts.filter(p => !isUnverified(p) && !isUnverified(getFat(p.fatId))).length
+  const pct = (a, b) => (b ? Math.round((a / b) * 100) : 100)
+  return {
+    fatTotal: fats.length, fatVerified, fatPct: pct(fatVerified, fats.length),
+    portTotal: usedPorts.length, portVerified, portPct: pct(portVerified, usedPorts.length),
+    unmatched: _importQueue.filter(q => q.projectId === projectId).length,
+  }
+}
+
+// Seed: a past FAT-list batch (Tower A verified, Tower H1 not yet) and a legacy
+// connections batch whose three rows could not be matched.
+function seedImportData() {
+  const project = _projects.find(p => p.code === 'MUM0001')
+  if (!project || _importBatches.length) return
+  const at = new Date(Date.now() - 9 * 864e5).toISOString()
+  const fats = _fats.filter(f => f.projectId === project.id)
+  const towerCode = f => _towers.find(t => t.id === f.towerId)?.code
+  fats.forEach(f => {
+    const verified = towerCode(f) === 'A'
+    _fats = _fats.map(x => (x.id === f.id ? { ...x, source: 'Import', importBatchId: 'IB-001', verification: verified ? 'Verified' : 'Unverified' } : x))
+  })
+  const batch1 = {
+    id: 'IB-001', projectId: project.id, type: 'fats', fileName: 'Andheri_Heights_FAT_list.xlsx', by: 'Operations Admin', at, finishedAt: at,
+    status: 'Completed', counts: { created: fats.length, updated: 0, skipped: 0, unmatched: 0 },
+    changes: fats.map(f => ({ kind: 'fat', id: f.id, before: null, after: undefined })),
+  }
+  finalizeAfter(batch1)
+
+  const H1 = _towers.find(t => t.projectId === project.id && t.code === 'H1')
+  if (!H1) { _importBatches = [batch1]; return }
+  const pick = (floorCode, fatShort) => {
+    const floor = _floors.find(f => f.towerId === H1.id && f.code === floorCode)
+    const fat = _fats.find(f => f.towerId === H1.id && f.shortLabel === fatShort)
+    const unit = floor && _units.find(u => u.floorId === floor.id && !_fatPorts.some(p => p.unitId === u.id && isUsed(p)))
+    const port = fat && _fatPorts.find(p => p.fatId === fat.id && p.state === 'Free')
+    return { fat, unit, port }
+  }
+  const q = []
+  const mk = (rowNo, floorCode, unitCode, fatRef, portNo, customerRef, kind, reason, extra = {}) => q.push({
+    id: newId(), projectId: project.id, batchId: 'IB-002', rowNo, type: 'connections', kind, reason, createdAt: at,
+    values: { towerCode: 'H1', floorCode, unitCode, fatRef, portNo, customerRef, ontSerial: '', dropLengthM: '', rxDbm: '', connectedOn: '', ...extra },
+  })
+  const r1 = pick('07', 'H1-F07-S2-01'), r2 = pick('03', 'H1-F03-S1-01'), r3 = pick('10', 'H1-F10-S2-01')
+  if (r1.unit && r1.port) mk(2, '07', r1.unit.code, 'AH-H1-7th-BOX2', r1.port.portNo, 'Meena Iyer', 'fat', 'FAT "AH-H1-7th-BOX2" not found in tower H1.')
+  if (r2.unit && r2.fat && r2.port) mk(3, '03', r2.unit.code, r2.fat.code, r2.port.portNo, 'Sharma', 'customer', 'Customer name "Sharma" is not unique — several customers partially match.')
+  if (r3.fat && r3.port) mk(4, '10', 'H1-1105', r3.fat.code, r3.port.portNo, 'Anil Rao', 'unit', 'Unit H1-1105 not found in tower H1.')
+  const at2 = new Date(Date.now() - 8 * 864e5).toISOString()
+  _importBatches = [batch1, {
+    id: 'IB-002', projectId: project.id, type: 'connections', fileName: 'Andheri_Heights_legacy_connections.xlsx', by: 'Operations Admin', at: at2, finishedAt: at2,
+    status: 'Completed', counts: { created: 0, updated: 0, skipped: 0, unmatched: q.length }, changes: [],
+  }]
+  _importQueue = q
+}
+
 function initSeed() {
   const andheriSiteId = seedHierarchyForAndheriHeights()
 
@@ -1652,6 +2455,7 @@ function initSeed() {
   seedLocationTree()
   seedFats()
   seedFtthLeads()
+  seedImportData()
 }
 
 initSeed()

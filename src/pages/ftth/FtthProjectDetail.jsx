@@ -1,13 +1,13 @@
 import { useState, useEffect, Fragment } from 'react'
 import { useParams, useNavigate, Link } from 'react-router-dom'
-import { ArrowLeft, Pencil, ChevronRight, Check, FolderKanban, MapPin, Layers, Construction } from 'lucide-react'
+import { ArrowLeft, Pencil, ChevronRight, Check, FolderKanban, MapPin, Layers, Construction, FileSpreadsheet } from 'lucide-react'
 import Button from '../../components/ui/Button'
 import Badge from '../../components/ui/Badge'
 import Modal from '../../components/ui/Modal'
 import { FormField, Textarea } from '../../components/ui/FormInputs'
 import {
   getFtthProject, subscribeFtth, setLifecycleStage, getCityName, LIFECYCLE_STAGES,
-  getProjectCapacity, getProjectFatSummary,
+  getProjectCapacity, getProjectFatSummary, getDataQuality,
 } from '../../data/ftthStore'
 import { getSiteProject } from '../../data/projectStore'
 import { getPOP } from '../../data/popStore'
@@ -121,6 +121,7 @@ export default function FtthProjectDetail() {
   const navigate = useNavigate()
   const canView = useMicroPermission('FTTH', 'viewProjects')
   const canEdit = useMicroPermission('FTTH', 'editProject')
+  const canImport = useMicroPermission('FTTH', 'importData')
 
   const [, forceRerender] = useState(0)
   useEffect(() => subscribeFtth(() => forceRerender(n => n + 1)), [])
@@ -158,6 +159,7 @@ export default function FtthProjectDetail() {
 
   const capacity = getProjectCapacity(project.id)
   const fatSum = getProjectFatSummary(project.id)
+  const quality = getDataQuality(project.id)
   const gridModel = buildGridModel(project.id)
   const area = project.areaRef ?? {}
   const areaText = [area.locality, area.area, area.district, area.state].filter(Boolean).join(', ')
@@ -190,6 +192,9 @@ export default function FtthProjectDetail() {
               </p>
             </div>
             <div className="flex items-center gap-2">
+              {canImport && (
+                <Button variant="secondary" size="sm" icon={<FileSpreadsheet size={13} />} onClick={() => navigate(`/ftth/projects/${project.id}/import`)}>Import from Excel</Button>
+              )}
               {canEdit && (
                 <Button variant="secondary" size="sm" icon={<Pencil size={13} />} onClick={() => navigate(`/ftth/projects/${project.id}/edit`)}>Edit</Button>
               )}
@@ -265,6 +270,18 @@ export default function FtthProjectDetail() {
                   <InfoRow label="Drops over limit">{fatSum.dropsOver}</InfoRow>
                   <div className="px-5 py-2.5">
                     <Link to={`/ftth/projects/${project.id}/fats-ports`} className="text-xs text-brand-blue hover:underline">Open FATs &amp; Ports →</Link>
+                  </div>
+                </div>
+              </div>
+              <div>
+                <h3 className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">Data quality</h3>
+                <div className="rounded-lg border border-surface-border divide-y divide-surface-border">
+                  <InfoRow label="FATs verified">{quality.fatVerified} / {quality.fatTotal} ({quality.fatPct}%)</InfoRow>
+                  <InfoRow label="Used ports verified">{quality.portVerified} / {quality.portTotal} ({quality.portPct}%)</InfoRow>
+                  <InfoRow label="Unmatched import rows">{quality.unmatched}</InfoRow>
+                  <div className="px-5 py-2.5 flex gap-4">
+                    <Link to={`/ftth/projects/${project.id}/fats-ports?unverified=1`} className="text-xs text-brand-blue hover:underline">Show unverified FATs →</Link>
+                    {canImport && <Link to={`/ftth/projects/${project.id}/import`} className="text-xs text-brand-blue hover:underline">Open import →</Link>}
                   </div>
                 </div>
               </div>
