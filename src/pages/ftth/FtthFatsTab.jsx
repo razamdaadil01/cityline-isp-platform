@@ -8,7 +8,7 @@ import { FormField, Input, Select, Textarea } from '../../components/ui/FormInpu
 import {
   subscribeFtth, getFtthSettings, getTowers, getTower, getFloors, getFloor, getShafts, getUnits, getUnit,
   getFats, getFat, getFatPorts, getFatPort, getFatUsage, getProjectFatSummary, getProjectPonPorts, describePonPort,
-  previewFatCode, saveFat, deleteFat, setFatStatus, relinkFatPon, addPowerReading, setFatLabelVerified, getFreeS1Outputs, getFatFeed, getFatFiberFeed, getFatBudget, fatActiveBlockers, markVerified, isUnverified,
+  previewFatCode, saveFat, deleteFat, setFatStatus, relinkFatPon, addPowerReading, setFatLabelVerified, getFreeS1Outputs, getFatFeed, getFatFiberFeed, getFatBudget, retireFat, fatActiveBlockers, markVerified, isUnverified,
   reservePort, activatePort, suspendPort, resumePort, vacatePort, freePort, markPortFaulty, swapPort, isDropOverLimit,
   FAT_RATIOS, FAT_STAGES, FAT_PHYSICAL_PORTS, FAT_STATUSES, WAVELENGTHS_NM, USED_PORT_STATES,
 } from '../../data/ftthStore'
@@ -620,10 +620,11 @@ export function FatDrawer({ fatId, canManage, onClose, onEdit, onDeleted }) {
         {canManage && (
           <div className="flex gap-2">
             <Button variant="secondary" size="sm" icon={<Pencil size={13} />} onClick={() => onEdit(fat)}>Edit</Button>
-            <Button variant="secondary" size="sm" icon={<Trash2 size={13} />} onClick={() => {
-              if (!window.confirm(`Delete FAT ${fat.code}?`)) return
-              try { deleteFat(fat.id, by()); onDeleted() } catch (e) { setError(e.message) }
-            }}>Delete</Button>
+            {fat.status !== 'Retired' && <Button variant="secondary" size="sm" icon={<Trash2 size={13} />} title="A FAT with live services can't be deleted (V13) — migrate them, then retire" onClick={() => {
+              const reason = window.prompt(`Retire FAT ${fat.code}? Enter a reason:`)
+              if (reason == null) return
+              try { retireFat(fat.id, reason, by()); setError('') } catch (e) { setError(e.message) }
+            }}>Retire</Button>}
           </div>
         )}
       </div>

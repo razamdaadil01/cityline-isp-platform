@@ -253,6 +253,7 @@ export const MODULE_MICRO_PERMISSIONS = {
     { key: 'manageFat',        label: 'Manage FAT boxes & ports' },
     { key: 'design',           label: 'Edit network design (OLT / PON / splitters)' },
     { key: 'approveDesign',    label: 'Approve design' },
+    { key: 'approve',          label: 'Approve design versions & override V3 (project head)' },
     { key: 'setRfs',           label: 'Set RFS' },
     { key: 'importData',       label: 'Import data' },
   ],

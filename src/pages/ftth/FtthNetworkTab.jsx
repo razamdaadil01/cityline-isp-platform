@@ -9,7 +9,7 @@ import Modal from '../../components/ui/Modal'
 import { FormField, Input, Select, Textarea } from '../../components/ui/FormInputs'
 import {
   subscribeFtth, getTowers, getTower, getNetworkTree, getPonSummaries, getFats, getFat, getFreeS1Outputs, describePonPort,
-  getOltOptics, saveOltOptics, saveS1, changeS1Ratio, connectFat, S1_RATIOS, SPLITTER_TYPES, S1_LOCATION_KINDS,
+  getOltOptics, saveOltOptics, retireSplitter, saveS1, changeS1Ratio, connectFat, S1_RATIOS, SPLITTER_TYPES, S1_LOCATION_KINDS,
 } from '../../data/ftthStore'
 import { getCurrentUser } from '../../data/sessionStore'
 import { useMicroPermission } from '../../data/rolesStore'
@@ -213,7 +213,7 @@ function TreeTab({ project, canDesign }) {
                     return (
                       <div key={s1.id}>
                         <TreeRow depth={2} open={!closed.has(s1.id)} onToggle={() => toggle(s1.id)} tone={connected === outputs.length ? 'ok' : 'warn'}
-                          actions={canDesign && <Button size="xs" variant="secondary" onClick={() => setRatioS1({ open: true, s1 })}>Change ratio</Button>}>
+                          actions={canDesign && <><Button size="xs" variant="secondary" onClick={() => setRatioS1({ open: true, s1 })}>Change ratio</Button>{s1.status !== 'Retired' && <Button size="xs" variant="secondary" onClick={() => { const reason = window.prompt(`Retire ${s1.code}? Enter a reason:`); if (reason == null) return; try { retireSplitter(s1.id, reason, getCurrentUser()?.name ?? 'System') } catch (e) { window.alert(e.message) } }}>Retire</Button>}</>}>
                           <span className="font-mono text-xs font-semibold text-brand-blue">{s1.code}</span>
                           <span className="text-xs text-gray-500">{s1.ratio} {s1.type} · {s1.location.kind} {s1.location.refId} · {connected}/{outputs.length} outputs used · {s1.status}</span>
                         </TreeRow>
