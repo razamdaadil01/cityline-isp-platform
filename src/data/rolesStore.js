@@ -21,7 +21,7 @@ import { getCurrentUser as getSessionUser } from './sessionStore'
 // with everyone else's data on this dashboard also not being self-service.
 export const MODULES = [
   'Dashboard', 'Customers', 'Sales', 'Billing', 'Support', 'Technicians',
-  'Network', 'Inventory', 'Projects', 'Reports', 'Settings', 'Resellers', 'Audit Log', 'Tasks',
+  'Network', 'Inventory', 'Projects', 'Reports', 'Settings', 'Resellers', 'Audit Log', 'Tasks', 'FTTH',
 ]
 
 export const ACTIONS = ['View', 'Create', 'Edit', 'Delete']
@@ -242,6 +242,18 @@ export const MODULE_MICRO_PERMISSIONS = {
     { key: 'changeTaskStatus',  label: 'Change task status' },
     { key: 'cancelTask',        label: 'Cancel task' },
     { key: 'myTasksOnly',       label: 'My tasks only' },
+  ],
+  // FTTH Projects module (src/data/ftthStore.js). Granted to Super Admin and
+  // Admin only — every other role's buildMicroPerms(false) base leaves these off.
+  FTTH: [
+    { key: 'viewProjects',     label: 'View FTTH projects' },
+    { key: 'createProject',    label: 'Create FTTH project' },
+    { key: 'editProject',      label: 'Edit FTTH project' },
+    { key: 'manageMasterData', label: 'Manage master data' },
+    { key: 'manageFat',        label: 'Manage FAT boxes & ports' },
+    { key: 'approveDesign',    label: 'Approve design' },
+    { key: 'setRfs',           label: 'Set RFS' },
+    { key: 'importData',       label: 'Import data' },
   ],
 }
 
