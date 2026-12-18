@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
 import { assertFtthPerm } from '../../utils/ftthAccess'
 import { Link } from 'react-router-dom'
+import { XCircle, AlertTriangle, CheckCircle2 } from 'lucide-react'
 import Button from '../../components/ui/Button'
 import Badge from '../../components/ui/Badge'
 import Modal from '../../components/ui/Modal'
@@ -16,7 +17,7 @@ export const VERSION_BADGE = { Draft: 'gray', 'In review': 'orange', Approved: '
 const by = () => getCurrentUser()?.name ?? 'System'
 
 // Overview "Design" card: submit → approve / reject.
-export function DesignCard({ project }) {
+export function DesignCard({ project, compact = false }) {
   const canDesign = useMicroPermission('FTTH', 'design')
   const canApprove = useMicroPermission('FTTH', 'approve')
   const [error, setError] = useState('')
@@ -29,9 +30,15 @@ export function DesignCard({ project }) {
   const act = fn => { try { setError(''); fn() } catch (e) { setError(e.message) } }
   const val = validateProject(project.id)
   return (
-    <div>
-      <h3 className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">Design</h3>
-      <div className="rounded-lg border border-surface-border divide-y divide-surface-border">
+    <div className={compact ? 'h-full' : ''}>
+      {!compact && <h3 className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">Design</h3>}
+      <div className={`rounded-lg border border-surface-border divide-y divide-surface-border ${compact ? 'h-full bg-white' : ''}`}>
+        {compact && (
+          <div className="px-4 py-2.5 flex items-center justify-between">
+            <span className="text-sm font-semibold text-gray-800">Design</span>
+            <Link to={`/ftth/projects/${project.id}/history`} className="text-xs text-brand-blue hover:underline">Versions →</Link>
+          </div>
+        )}
         <div className="px-5 py-2.5 flex items-center justify-between">
           <span className="text-sm text-gray-800 font-medium">v{latest.no}</span>
           <Badge variant={VERSION_BADGE[latest.status]} size="sm">{latest.status}</Badge>
@@ -49,7 +56,7 @@ export function DesignCard({ project }) {
             <Button size="xs" variant="secondary" onClick={() => setReject({ open: true, reason: '' })}>Reject</Button>
           </>}
           {latest.status === 'In review' && !canApprove && <span className="text-xs text-gray-400">Waiting for the project head to approve.</span>}
-          <Link to={`/ftth/projects/${project.id}/history`} className="text-xs text-brand-blue hover:underline ml-auto">Versions &amp; diff →</Link>
+          {!compact && <Link to={`/ftth/projects/${project.id}/history`} className="text-xs text-brand-blue hover:underline ml-auto">Versions &amp; diff →</Link>}
         </div>
       </div>
       <Modal isOpen={reject.open} onClose={() => setReject(r => ({ ...r, open: false }))} title={`Reject design v${latest.no}`} size="sm"
@@ -61,8 +68,30 @@ export function DesignCard({ project }) {
   )
 }
 
-export function ValidationCard({ project }) {
-  const { counts } = validateProject(project.id)
+export function ValidationCard({ project, compact = false }) {
+  const { counts, issues } = validateProject(project.id)
+  const blocking = issues.filter(i => i.severity === 'block')
+  const diversity = getUplinkDiversity(project.id).filter(d => d.shared.length)
+  if (compact) {
+    return (
+      <div className="h-full rounded-lg border border-surface-border bg-white">
+        <div className="px-4 py-2.5 flex items-center justify-between border-b border-surface-border">
+          <span className="text-sm font-semibold text-gray-800">Validation</span>
+          <Link to={`/ftth/projects/${project.id}/validation`} className="text-xs text-brand-blue hover:underline">Open →</Link>
+        </div>
+        <div className="px-4 py-3 space-y-2 text-sm">
+          <div className="flex gap-4">
+            <span className={`inline-flex items-center gap-1 ${counts.block ? 'text-red-600 font-medium' : 'text-gray-700'}`}><XCircle size={14} />{counts.block} blocking</span>
+            <span className={`inline-flex items-center gap-1 ${counts.warn ? 'text-amber-600 font-medium' : 'text-gray-700'}`}><AlertTriangle size={14} />{counts.warn} warnings</span>
+            <span className="inline-flex items-center gap-1 text-emerald-700"><CheckCircle2 size={14} />{counts.passed} passed</span>
+          </div>
+          {blocking.slice(0, 2).map((i, k) => <p key={k} className="text-xs text-red-600 truncate" title={i.message}>{i.ruleId} · {i.code}: {i.message}</p>)}
+          {blocking.length > 2 && <p className="text-xs text-gray-400">+{blocking.length - 2} more</p>}
+          {diversity.slice(0, 1).map(d => <p key={d.id} className="text-xs text-red-600 truncate">⚑ Uplink diversity: {d.switchCode} paths share a hop</p>)}
+        </div>
+      </div>
+    )
+  }
   return (
     <div>
       <h3 className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">Validation</h3>
@@ -70,7 +99,7 @@ export function ValidationCard({ project }) {
         <div className="px-5 py-2.5 text-sm">
           <span className={counts.block ? 'text-red-600 font-medium' : 'text-gray-700'}>{counts.block} blocking</span> · <span className={counts.warn ? 'text-amber-600 font-medium' : 'text-gray-700'}>{counts.warn} warnings</span> · <span className="text-emerald-700">{counts.passed} passed</span>
         </div>
-        {getUplinkDiversity(project.id).filter(d => d.shared.length).map(d => (
+        {diversity.map(d => (
           <div key={d.id} className="px-5 py-2 text-xs text-red-600 font-medium">⚑ Uplink diversity: {d.switchCode} paths A/B share {d.shared.map(s => `${s.element} ${s.value}`).join(', ')}</div>
         ))}
         <div className="px-5 py-2.5"><Link to={`/ftth/projects/${project.id}/validation`} className="text-xs text-brand-blue hover:underline">Open Validation →</Link></div>
