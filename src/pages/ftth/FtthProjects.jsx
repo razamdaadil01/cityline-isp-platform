@@ -5,7 +5,7 @@ import Button from '../../components/ui/Button'
 import Badge from '../../components/ui/Badge'
 import { Select } from '../../components/ui/FormInputs'
 import {
-  getFtthProjects, subscribeFtth, getFtthCityCodes, getCityName,
+  getFtthProjects, subscribeFtth, getFtthCityCodes, getProjectCapacity, getCityName,
   PROJECT_CATEGORIES, SERVICES_OFFERED, LIFECYCLE_STAGES, LIVE_STAGES,
 } from '../../data/ftthStore'
 import { useMicroPermission } from '../../data/rolesStore'
@@ -30,8 +30,16 @@ export default function FtthProjects() {
   const canView = useMicroPermission('FTTH', 'viewProjects')
   const canCreate = useMicroPermission('FTTH', 'createProject')
 
-  const [projects, setProjects] = useState(getFtthProjects)
-  useEffect(() => subscribeFtth(setProjects), [])
+  // Location-tree changes don't replace the projects array, so re-read on every store change.
+  const [tick, setTick] = useState(0)
+  useEffect(() => subscribeFtth(() => setTick(n => n + 1)), [])
+  const projects = useMemo(() => getFtthProjects(), [tick]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Actual HP = units in the location tree; falls back to the planned figure until towers exist.
+  const hpOf = p => {
+    const actual = getProjectCapacity(p.id).hp
+    return actual > 0 ? actual : (Number(p.totalHP) || 0)
+  }
 
   const [search, setSearch] = useState('')
   const [fCity, setFCity] = useState('')
@@ -54,9 +62,9 @@ export default function FtthProjects() {
   const kpis = useMemo(() => ({
     total: projects.length,
     live: projects.filter(p => LIVE_STAGES.includes(p.lifecycleStage)).length,
-    hp: projects.reduce((s, p) => s + (Number(p.totalHP) || 0), 0),
+    hp: projects.reduce((s, p) => s + hpOf(p), 0),
     build: projects.filter(p => p.lifecycleStage === 'Build').length,
-  }), [projects])
+  }), [projects, tick]) // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!canView) {
     return (
@@ -162,7 +170,7 @@ export default function FtthProjects() {
                   <td className="px-4 py-3 text-gray-600 text-xs whitespace-nowrap">{p.category}</td>
                   <td className="px-4 py-3"><Badge variant={SERVICES_BADGE[p.services] ?? 'gray'} size="sm">{p.services}</Badge></td>
                   <td className="px-4 py-3"><Badge variant={STAGE_BADGE[p.lifecycleStage] ?? 'gray'} dot size="sm">{p.lifecycleStage}</Badge></td>
-                  <td className="px-4 py-3 text-gray-700 text-xs">{(Number(p.totalHP) || 0).toLocaleString('en-IN')}</td>
+                  <td className="px-4 py-3 text-gray-700 text-xs" title={`Planned HP: ${(Number(p.totalHP) || 0).toLocaleString('en-IN')}`}>{hpOf(p).toLocaleString('en-IN')}</td>
                   <td className="px-4 py-3 text-gray-600 text-xs whitespace-nowrap">{formatDate(p.rfsDate)}</td>
                   <td className="px-4 py-3 text-gray-500 text-xs whitespace-nowrap">{formatDate(p.updatedAt)}</td>
                 </tr>
