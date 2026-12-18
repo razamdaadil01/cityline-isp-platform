@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import PassivePlantPanel from './FtthPassiveTab'
+import FtthPowerSettingsCard from './FtthPowerSettingsCard'
 import FtthTraceTab from './FtthTraceTab'
 import FtthIllTab from './FtthIllTab'
 import RiserView from '../../components/ftth/drawings/RiserView'
@@ -344,6 +345,19 @@ function OltTab({ project, canDesign }) {
   )
 }
 
+// Collapsible "Optical settings" (loss figures, margins, Rx thresholds) — moved here from the Overview.
+function OpticalSettingsPanel({ canDesign, defaultOpen }) {
+  const [open, setOpen] = useState(defaultOpen)
+  return (
+    <div className="mb-4 rounded-lg border border-surface-border bg-white">
+      <button type="button" onClick={() => setOpen(o => !o)} className="w-full px-4 py-2.5 flex items-center justify-between text-sm font-semibold text-gray-800">
+        <span>Optical settings</span><span className="text-xs text-gray-400">{open ? 'Hide ▲' : 'Show ▼'}</span>
+      </button>
+      {open && <div className="px-4 pb-4"><FtthPowerSettingsCard canDesign={canDesign} /></div>}
+    </div>
+  )
+}
+
 export default function FtthNetworkTab({ project }) {
   const canDesign = useMicroPermission('FTTH', 'design')
   const [params] = useSearchParams()
@@ -364,7 +378,10 @@ export default function FtthNetworkTab({ project }) {
       </div>
       {sub === 'tree' && <TreeTab project={project} canDesign={canDesign} />}
       {sub === 'olt' && <OltTab project={project} canDesign={canDesign} />}
-      {sub === 'trace' && <FtthTraceTab project={project} />}
+      {sub === 'trace' && <>
+        <OpticalSettingsPanel canDesign={canDesign} defaultOpen={params.get('settings') === '1'} />
+        <FtthTraceTab project={project} />
+      </>}
       {sub === 'ill' && <FtthIllTab project={project} />}
       {sub === 'riser' && <RiserView project={project} />}
       {sub === 'pop' && <PopView project={project} />}
