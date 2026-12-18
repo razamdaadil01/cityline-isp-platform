@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { useSearchParams, Link } from 'react-router-dom'
 import { Download } from 'lucide-react'
 import Button from '../../components/ui/Button'
 import { subscribeFtth, getFat, getFtthSettings, describePonPort } from '../../data/ftthStore'
@@ -205,7 +205,7 @@ export default function FtthTowerGridTab({ project }) {
             style={{ left: Math.max(8, Math.min(pop.x, window.innerWidth - 336)), top: Math.max(8, Math.min(pop.y, window.innerHeight - 300)) }}>
             <p className="text-sm font-semibold text-gray-800 mb-2">{pop.towerCode} · floor {pop.code} <span className="font-normal text-gray-400">({pop.cell.units.length} units)</span></p>
             <table className="w-full text-[11px]">
-              <thead><tr className="text-gray-400 text-left"><th className="pb-1">Unit</th><th>Status</th><th>FAT</th><th>Port</th></tr></thead>
+              <thead><tr className="text-gray-400 text-left"><th className="pb-1">Unit</th><th>Status</th><th>FAT</th><th>Port</th><th>Customer</th></tr></thead>
               <tbody>
                 {unitRows(pop.cell).sort((a, b) => a.unit.code.localeCompare(b.unit.code, undefined, { numeric: true })).map(r => (
                   <tr key={r.unit.id} className="border-t border-surface-border">
@@ -213,6 +213,7 @@ export default function FtthTowerGridTab({ project }) {
                     <td><span className="inline-flex items-center gap-1"><span className={`w-2 h-2 rounded-full ${UNIT_DOT[r.unit.status]}`} />{r.unit.status}</span></td>
                     <td>{r.fat ? <button className="text-brand-blue hover:underline font-mono" onClick={() => { openFat(r.fat); setPop(null) }}>{getFat(r.fat)?.shortLabel}</button> : <span className="text-red-500">none</span>}</td>
                     <td>{r.port ? `#${r.port.portNo} ${r.port.state}` : '—'}</td>
+                    <td>{(r.port?.customerId ?? r.port?.lastCustomerId) ? <Link className="text-brand-blue hover:underline" to={`/customers/${r.port.customerId ?? r.port.lastCustomerId}`}>{r.port.customerId ?? r.port.lastCustomerId}</Link> : '—'}</td>
                   </tr>
                 ))}
               </tbody>
