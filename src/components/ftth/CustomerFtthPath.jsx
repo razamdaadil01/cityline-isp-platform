@@ -7,13 +7,13 @@ import Button from '../ui/Button'
 import Badge from '../ui/Badge'
 import { FormField, Input, Select, Textarea } from '../ui/FormInputs'
 import {
-  subscribeFtth, getCustomerNetworkPath, getFatPorts, getMoveTargetFats, addPowerReading,
+  subscribeFtth, getCustomerNetworkPath, getCustomerIllPath, getFatPorts, getMoveTargetFats, addPowerReading,
 } from '../../data/ftthStore'
 import { changeCustomerPort, moveCustomerToFat, reportCustomerFault } from '../../utils/ftthFlow'
 import { getCurrentUser } from '../../data/sessionStore'
 import { useMicroPermission } from '../../data/rolesStore'
 
-const ICON = { premises: Home, drop: Cable, fat: Box, riser: Cable, feeder: Cable, fms: Layers, odf: Layers, shaft: Layers, pon: Split, s1: Split, s2: Split, olt: Server, site: MapPin }
+const ICON = { premises: Home, drop: Cable, fat: Box, riser: Cable, feeder: Cable, fms: Layers, odf: Layers, shaft: Layers, pon: Split, s1: Split, s2: Split, box: Box, ifms: Layers, switch: Server, olt: Server, site: MapPin }
 const TONE = {
   ok: { ring: 'bg-emerald-50 text-emerald-600 border-emerald-200', chip: 'green', label: 'Healthy' },
   warn: { ring: 'bg-amber-50 text-amber-600 border-amber-300', chip: 'yellow', label: 'Warning' },
@@ -34,7 +34,52 @@ function ActionModal({ isOpen, onClose, title, onSubmit, confirmLabel, error, ch
   )
 }
 
-export default function CustomerFtthPath({ customer }) {
+// ILL customers: the dedicated path, never the PON tree.
+function IllPath({ customer }) {
+  const [, tick] = useState(0)
+  useEffect(() => subscribeFtth(() => tick(n => n + 1)), [])
+  const path = getCustomerIllPath(customer.ftth)
+  if (!path) return null
+  const { hops, health, summary, project } = path
+  return (
+    <Card>
+      <CardHeader title="Network Path" subtitle="Dedicated ILL path: Customer → Core switch" />
+      <div className="flex flex-wrap gap-2 mb-5">
+        <Badge variant="slate" size="sm">Project {summary.project}</Badge>
+        <Badge variant="gray" size="sm">Unit {summary.unit}</Badge>
+        <Badge variant="blue" size="sm">{summary.circuit}</Badge>
+        <Badge variant="cyan" size="sm">{summary.loss}</Badge>
+        <Badge variant="purple" size="sm">Protection: {summary.protection}</Badge>
+        <Badge variant={TONE[health].chip} size="sm" dot>{TONE[health].label}</Badge>
+      </div>
+      <div className="space-y-0">
+        {hops.map((h, i) => {
+          const Icon = ICON[h.type] ?? Cable
+          const body = (
+            <div className="flex items-start gap-3 py-2">
+              <div className={`w-10 h-10 rounded-xl border flex items-center justify-center shrink-0 ${TONE[h.status].ring}`}><Icon size={18} /></div>
+              <div className="min-w-0 flex-1"><p className="text-sm font-semibold text-gray-800">{h.title}</p><p className="text-xs text-gray-500 break-words">{h.sub}</p></div>
+              {h.status !== 'ok' && <Badge variant={TONE[h.status].chip} size="sm">{TONE[h.status].label}</Badge>}
+            </div>
+          )
+          return (
+            <div key={h.type}>
+              {h.link ? <Link to={h.link} className="block rounded-lg hover:bg-gray-50 px-1 -mx-1">{body}</Link> : body}
+              {i < hops.length - 1 && <div className="ml-5 text-gray-300"><ChevronDown size={14} /></div>}
+            </div>
+          )
+        })}
+      </div>
+      {project && <p className="text-xs text-gray-400 mt-3">Managed in FTTH project <Link className="text-brand-blue hover:underline" to={`/ftth/projects/${project.id}`}>{project.code}</Link></p>}
+    </Card>
+  )
+}
+
+export default function CustomerFtthPath(props) {
+  return props.customer.ftth?.circuitId ? <IllPath {...props} /> : <PonPath {...props} />
+}
+
+function PonPath({ customer }) {
   const canAct = useMicroPermission('FTTH', 'manageFat')
   const [, tick] = useState(0)
   useEffect(() => subscribeFtth(() => tick(n => n + 1)), [])

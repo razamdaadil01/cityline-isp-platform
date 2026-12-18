@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import PassivePlantPanel from './FtthPassiveTab'
 import FtthTraceTab from './FtthTraceTab'
+import FtthIllTab from './FtthIllTab'
 import { ChevronRight, ChevronDown, Plus, Search, AlertTriangle, Server } from 'lucide-react'
 import Button from '../../components/ui/Button'
 import Badge from '../../components/ui/Badge'
@@ -344,13 +345,13 @@ function OltTab({ project, canDesign }) {
 export default function FtthNetworkTab({ project }) {
   const canDesign = useMicroPermission('FTTH', 'design')
   const [params] = useSearchParams()
-  const [sub, setSub] = useState(['passive', 'trace', 'olt'].includes(params.get('sub')) ? params.get('sub') : 'tree')
+  const [sub, setSub] = useState(['passive', 'trace', 'olt', 'ill'].includes(params.get('sub')) ? params.get('sub') : 'tree')
   const [, tick] = useState(0)
   useEffect(() => subscribeFtth(() => tick(n => n + 1)), [])
   return (
     <div className="p-6 space-y-5">
       <div className="flex gap-1 border-b border-surface-border">
-        {[['tree', 'Tree'], ['olt', 'OLT & PON'], ['passive', 'Passive plant'], ['trace', 'Trace & budget']].map(([k, l]) => (
+        {[['tree', 'Shared (PON) tree'], ['olt', 'OLT & PON'], ['passive', 'Passive plant'], ['trace', 'Trace & budget'], ['ill', 'Dedicated (ILL)']].map(([k, l]) => (
           <button key={k} onClick={() => setSub(k)}
             className={`px-4 py-2 text-sm font-medium -mb-px border-b-2 ${sub === k ? 'border-brand-blue text-brand-blue' : 'border-transparent text-gray-500 hover:text-gray-700'}`}>{l}</button>
         ))}
@@ -358,6 +359,7 @@ export default function FtthNetworkTab({ project }) {
       {sub === 'tree' && <TreeTab project={project} canDesign={canDesign} />}
       {sub === 'olt' && <OltTab project={project} canDesign={canDesign} />}
       {sub === 'trace' && <FtthTraceTab project={project} />}
+      {sub === 'ill' && <FtthIllTab project={project} />}
       {sub === 'passive' && <PassivePlantPanel project={project} canDesign={canDesign} />}
     </div>
   )

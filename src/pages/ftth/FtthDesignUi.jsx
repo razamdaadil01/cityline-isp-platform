@@ -5,7 +5,7 @@ import Badge from '../../components/ui/Badge'
 import Modal from '../../components/ui/Modal'
 import { FormField, Textarea } from '../../components/ui/FormInputs'
 import {
-  getDesignStatus, getDesignVersions, validateProject, submitDesignVersion, approveDesignVersion, rejectDesignVersion, subscribeDesignNotice,
+  getDesignStatus, getDesignVersions, validateProject, getUplinkDiversity, submitDesignVersion, approveDesignVersion, rejectDesignVersion, subscribeDesignNotice,
 } from '../../data/ftthStore'
 import { getCurrentUser } from '../../data/sessionStore'
 import { useMicroPermission } from '../../data/rolesStore'
@@ -69,6 +69,9 @@ export function ValidationCard({ project }) {
         <div className="px-5 py-2.5 text-sm">
           <span className={counts.block ? 'text-red-600 font-medium' : 'text-gray-700'}>{counts.block} blocking</span> · <span className={counts.warn ? 'text-amber-600 font-medium' : 'text-gray-700'}>{counts.warn} warnings</span> · <span className="text-emerald-700">{counts.passed} passed</span>
         </div>
+        {getUplinkDiversity(project.id).filter(d => d.shared.length).map(d => (
+          <div key={d.id} className="px-5 py-2 text-xs text-red-600 font-medium">⚑ Uplink diversity: {d.switchCode} paths A/B share {d.shared.map(s => `${s.element} ${s.value}`).join(', ')}</div>
+        ))}
         <div className="px-5 py-2.5"><Link to={`/ftth/projects/${project.id}/validation`} className="text-xs text-brand-blue hover:underline">Open Validation →</Link></div>
       </div>
     </div>

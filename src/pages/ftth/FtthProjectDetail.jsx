@@ -20,6 +20,7 @@ import FtthTowerGridTab from './FtthTowerGridTab'
 import FtthNetworkTab from './FtthNetworkTab'
 import FtthPowerSettingsCard from './FtthPowerSettingsCard'
 import FtthValidationTab from './FtthValidationTab'
+import FtthBomTab from './FtthBomTab'
 import FtthHistoryTab from './FtthHistoryTab'
 import { DesignCard, ValidationCard, DesignToast, DesignGate } from './FtthDesignUi'
 import { buildGridModel } from './towerGridModel'
@@ -32,6 +33,7 @@ const TABS = [
   { label: 'FATs & Ports',    slug: 'fats-ports' },
   { label: 'Network',         slug: 'network' },
   { label: 'Validation',      slug: 'validation' },
+  { label: 'BoM & Materials', slug: 'bom' },
   { label: 'Documents',       slug: 'documents' },
   { label: 'History',         slug: 'history' },
 ]
@@ -370,6 +372,7 @@ export default function FtthProjectDetail() {
         {activeSlug === 'fats-ports' && <DesignGate project={project}><FtthFatsTab project={project} /></DesignGate>}
         {activeSlug === 'network' && <DesignGate project={project}><FtthNetworkTab project={project} /></DesignGate>}
         {activeSlug === 'validation' && <FtthValidationTab project={project} />}
+        {activeSlug === 'bom' && <FtthBomTab project={project} />}
         {activeSlug === 'documents' && <ComingNext title="Project documents" />}
         {activeSlug === 'history' && <FtthHistoryTab project={project} />}
         <DesignToast projectId={project.id} />

@@ -22,6 +22,8 @@ import { logAudit } from './auditLogStore'
 import hierarchyStore from './hierarchyStore'
 import { CUSTOMERS, getAllCustomers, updateCustomer } from './customersData'
 import { getLeads, saveLead } from './leadsStore'
+import { getProducts } from './productStore'
+import { getStores } from './storeStore'
 
 // ── Master data ──────────────────────────────────────────────────────────
 
@@ -61,6 +63,10 @@ export const FTTH_SETTINGS = {
   fatWarnPct: 80,
   ductWarnPct: 40,
   ductBlockPct: 60,
+  cableAllowancePct: 10,
+  drumSizesM: [1000, 2000],
+  floorHeightM: 3.2,
+  wastageFlagPct: 10,
   power: {
     splitterLossDb: { '1:2': 3.7, '1:4': 7.3, '1:8': 10.5, '1:16': 13.7, '1:32': 17.1 },
     fibreDbPerKm1310: 0.40,
@@ -718,10 +724,9 @@ function seedLocationTree() {
 
   if (mum2) {
     const t1 = seedTower(mum2.id, { code: 'T1', name: 'Main Block', status: 'Planned' },
-      { floorsBelow: 0, floorsAbove: 6, hasTerrace: false })
-    seedUnitsOnFloors(t1, ['GF', ...upper.slice(0, 6)], 8, '{FLOOR}{NN}', 'Office', null)
-    seedShaft(t1, 'S1', 'LV vertical', 'GF', '06', [{ sizeMm: 40, use: 'BB' }])
-    seedShaft(t1, 'I1', 'ILL-dedicated', 'GF', '06', [{ sizeMm: 40, use: 'ILL' }])
+      { floorsBelow: 0, floorsAbove: 8, hasTerrace: false })
+    seedUnitsOnFloors(t1, ['GF', ...upper.slice(0, 8)], 8, '{FLOOR}{NN}', 'Office', null)
+    seedShaft(t1, 'S1', 'LV vertical', 'GF', '08', [{ sizeMm: 40, use: 'BB' }, { sizeMm: 32, use: 'ILL' }])
   }
 }
 
@@ -1377,6 +1382,7 @@ export function checkUnitFeasibility(unitId, service = 'BB') {
   const floor = getFloor(unit.floorId)
   const project = getFtthProject(unit.projectId)
   const blocking = []
+  if (service === 'ILL') return illFeasibility(unit, base)
   const warnings = []
   const warnPct = _settings.fatWarnPct
 
@@ -1407,12 +1413,6 @@ export function checkUnitFeasibility(unitId, service = 'BB') {
     }
   }
   if (unit.estDropLengthM != null && unit.estDropLengthM > _settings.maxDropLengthM) warnings.push(`Estimated drop ${unit.estDropLengthM} m is over ${_settings.maxDropLengthM} m.`)
-
-  if (service === 'ILL') {
-    const hasIll = tower && getShafts(tower.id).some(s => s.ducts.some(d => d.use === 'ILL'))
-    if (!hasIll) blocking.push(`No ILL duct in tower ${tower?.code ?? ''}.`.trim())
-    else warnings.push('ILL path needs planner (Phase 2).')
-  }
 
   const result = blocking.length ? 'Not feasible' : warnings.length ? 'Feasible with warning' : 'Feasible'
   const reasons = blocking.length ? [...blocking, ...warnings] : warnings
@@ -1937,8 +1937,10 @@ function seedSplitterTree() {
 // ODF → feeder cable → FMS → riser cable (through the shaft) → FAT (S2).
 
 export const FRAME_KINDS = ['ODF', 'FMS']
+export const FRAME_KINDS_ALL = ['ODF', 'FMS', 'Entry', 'IFMS']
 export const FRAME_PORTS_PER_TRAY = [12, 24]
 export const CABLE_TYPES = ['Feeder', 'Riser', 'Drop']
+export const CABLE_TYPES_ALL = ['Feeder', 'Riser', 'Drop', 'ILL']
 export const CABLE_FIBER_COUNTS = [2, 6, 12, 24, 48, 96]
 export const CABLE_STATUSES = ['Planned', 'Laid', 'Spliced', 'Tested', 'Retired']
 export const CORE_STATES = ['Free', 'Used', 'Reserved', 'Faulty', 'Dark']
@@ -2292,6 +2294,7 @@ export function describeCoreEnd(end) {
 }
 export function describeCarries(core) {
   if (!core.carries) return ''
+  if (core.carries.illCircuitId) return `${_circuits.find(c => c.id === core.carries.illCircuitId)?.code ?? 'ILL'}${core.carries.spare ? ' (spare)' : ''}`
   const s1 = getSplitter(core.carries.splitterId)
   const s2Id = s1?.outputs.find(o => o.no === core.carries.output)?.toSplitterId
   const fat = s2Id ? _fats.find(f => f.s2SplitterId === s2Id) : null
@@ -2726,7 +2729,9 @@ const RULE_FNS = {
       if (!input || input.state !== 'Used') { issues.push({ severity: 'warn', objectType: 'FAT', objectId: f.id, code: f.shortLabel, message: 'No Active input core on the riser.', link: linkFat(x, f.id) }); return }
       if (!getCores(riser.id).some(c => c.state === 'Free')) issues.push({ severity: 'warn', objectType: 'Cable', objectId: riser.id, code: riser.code, message: `${riser.code} has no spare core left for ${f.shortLabel}.`, link: linkCable(x, riser.id) })
     })
-    return { issues, checked: active.length }
+    const live = _circuits.filter(c => c.projectId === x.project.id && c.status === 'Active')
+    live.forEach(c => { if (!c.spareCoreId) issues.push({ severity: 'warn', objectType: 'ILL circuit', objectId: c.id, code: c.code, message: 'No spare core allocated to this circuit.', link: `${x.base}/network?sub=ill` }) })
+    return { issues, checked: active.length + live.length }
   },
   V7(x) {
     const issues = []
@@ -2751,19 +2756,63 @@ const RULE_FNS = {
     return { issues, checked: x.splitters.length + x.frames.length + x.cables.length }
   },
   V8(x) {
+    const circuits = _circuits.filter(c => c.projectId === x.project.id)
+    const ifmsFrames = x.frames.filter(f => f.kind === 'IFMS')
     const ill = x.cables.filter(c => svcOfCable(c) === 'ILL')
-    if (!ill.length) return { na: 'Not applicable – no ILL paths yet', issues: [] }
+    if (!ill.length && !circuits.length && !ifmsFrames.length) return { na: 'Not applicable – no ILL paths yet', issues: [] }
     const issues = []
-    x.ducts.forEach(d => {
-      const svc = new Set(d.cables.map(id => svcOfCable(getCable(id) ?? {})))
-      if (svc.size > 1) issues.push({ severity: 'block', objectType: 'Duct', objectId: d.id, code: d.code, message: 'ILL and broadband cables share this duct.', link: linkDuct(x) })
-      else if (d.use === 'ILL' && svc.has('BB')) issues.push({ severity: 'block', objectType: 'Duct', objectId: d.id, code: d.code, message: 'A broadband cable runs in an ILL duct.', link: linkDuct(x) })
+    const push = (objectType, objectId, code, message, link) => issues.push({ severity: 'block', objectType, objectId, code, message, link })
+    const netLink = `${x.base}/network?sub=ill`
+    x.cables.forEach(c => {
+      const cores = getCores(c.id)
+      const duct = _ducts.find(d => d.id === c.ductId)
+      if (svcOfCable(c) === 'ILL') {
+        if (c.tapPoints?.length) push('Cable', c.id, c.code, 'A broadband FAT is tapped on this ILL cable.', linkCable(x, c.id))
+        if (cores.some(k => k.carries?.splitterId)) push('Cable', c.id, c.code, 'A broadband splitter output rides on an ILL core.', linkCable(x, c.id))
+        if (cores.some(k => svcOfCore(k) !== 'ILL')) push('Cable', c.id, c.code, 'Broadband and ILL cores share this cable.', linkCable(x, c.id))
+        if (duct && duct.use === 'BB') push('Duct', duct.id, duct.code, `ILL cable ${c.code} runs in a broadband duct.`, linkDuct(x))
+      } else {
+        if (cores.some(k => k.carries?.illCircuitId)) push('Cable', c.id, c.code, 'An ILL circuit uses a core of this broadband cable.', linkCable(x, c.id))
+        if (duct && duct.use === 'ILL') push('Duct', duct.id, duct.code, `Broadband cable ${c.code} runs in an ILL duct.`, linkDuct(x))
+      }
     })
-    x.cables.forEach(c => { if (getCores(c.id).some(k => svcOfCore(k) !== svcOfCable(c))) issues.push({ severity: 'block', objectType: 'Cable', objectId: c.id, code: c.code, message: 'Cores of different services in one cable.', link: linkCable(x, c.id) }) })
-    x.frames.forEach(f => { if (new Set(f.ports.filter(p => p.coreId).map(p => svcOfCore(getCore(p.coreId) ?? {}))).size > 1) issues.push({ severity: 'block', objectType: 'Frame', objectId: f.id, code: f.code, message: 'ILL and broadband cores share this frame.', link: `${x.base}/network?sub=passive&panel=frames` }) })
-    return { issues, checked: x.cables.length + x.ducts.length + x.frames.length }
+    x.ducts.forEach(d => { if (new Set(d.cables.map(id => svcOfCable(getCable(id) ?? {}))).size > 1) push('Duct', d.id, d.code, 'ILL and broadband cables share this duct.', linkDuct(x)) })
+    x.frames.forEach(f => {
+      const svcs = new Set(f.ports.filter(p => p.coreId).map(p => svcOfCore(getCore(p.coreId) ?? {})))
+      if (f.kind === 'IFMS' && svcs.has('BB')) push('Frame', f.id, f.code, 'A broadband core is patched on the ILL FMS.', `${x.base}/network?sub=passive&panel=frames`)
+      else if (f.kind !== 'IFMS' && f.kind !== 'Entry' && svcs.has('ILL')) push('Frame', f.id, f.code, 'An ILL core is patched on a broadband frame.', `${x.base}/network?sub=passive&panel=frames`)
+      else if (svcs.size > 1) push('Frame', f.id, f.code, 'ILL and broadband cores share this frame.', `${x.base}/network?sub=passive&panel=frames`)
+    })
+    circuits.forEach(c => {
+      if (c.coreIds.length < 1 || c.coreIds.length > 2) push('ILL circuit', c.id, c.code, `${c.coreIds.length} cores allocated — use 1 (BiDi) or 2 (Tx/Rx).`, netLink)
+      if (c.coreIds.some(id => { const k = getCore(id); return !k || svcOfCore(k) !== 'ILL' || getCable(k.cableId)?.type !== 'ILL' })) push('ILL circuit', c.id, c.code, 'A circuit core is not on an ILL-only cable.', netLink)
+      if (getFrame(c.ifmsPortRef.frameId)?.kind !== 'IFMS') push('ILL circuit', c.id, c.code, 'The circuit is not terminated on an ILL FMS.', netLink)
+    })
+    const taken = {}
+    circuits.filter(c => c.status !== 'Ceased').forEach(c => [...c.coreIds, c.spareCoreId].filter(Boolean).forEach(id => { (taken[id] ??= []).push(c.code) }))
+    Object.entries(taken).filter(([, l]) => l.length > 1).forEach(([id, l]) => push('Core', id, l.join(' / '), 'One core is allocated to two circuits.', netLink))
+    getSwitches(x.project.id).forEach(sw => sw.ports.forEach(p => {
+      if (p.circuitId && p.role !== 'ILL-customer') push('Switch port', sw.id, `${sw.code} P${pad2(p.no)}`, `A ${p.role} port carries an ILL circuit — ILL customer ports are never shared with OLT uplinks.`, netLink)
+      if (p.role === 'ILL-customer' && p.circuitId && !circuits.some(c => c.id === p.circuitId)) push('Switch port', sw.id, `${sw.code} P${pad2(p.no)}`, 'Port points to a missing circuit.', netLink)
+    }))
+    return { issues, checked: ill.length + circuits.length + ifmsFrames.length + x.ducts.length }
   },
-  V9() { return { na: 'Not applicable – no core-switch paths yet', issues: [] } },
+  V9(x) {
+    const ups = getUplinkDiversity(x.project.id)
+    const circuits = _circuits.filter(c => c.projectId === x.project.id)
+    if (!ups.length) return { na: 'Not applicable – no core-switch paths yet', issues: [] }
+    const issues = []
+    ups.forEach(u => {
+      if (!u.complete) issues.push({ severity: 'warn', objectType: 'POP', objectId: u.id, code: u.switchCode, message: 'Only one uplink path is defined — path B is missing.', link: `${x.base}/network?sub=ill` })
+      if (u.shared.length) issues.push({ severity: 'warn', objectType: 'POP', objectId: u.id, code: u.switchCode, message: `Red flag: path A and path B share ${u.shared.map(z => `${z.element} ${z.value}`).join(', ')}.`, link: `${x.base}/network?sub=ill` })
+    })
+    circuits.filter(c => c.protectionPairId).forEach(c => {
+      const o = circuits.find(z => z.id === c.protectionPairId)
+      if (!o || o.protectionPairId !== c.id) issues.push({ severity: 'warn', objectType: 'ILL circuit', objectId: c.id, code: c.code, message: 'Protection pair is not linked both ways.', link: `${x.base}/network?sub=ill` })
+      else if (c.id < o.id && c.switchPortRef.switchId === o.switchPortRef.switchId && c.riserCableId === o.riserCableId) issues.push({ severity: 'warn', objectType: 'ILL circuit', objectId: c.id, code: c.code, message: `${c.code} and ${o.code} share a switch and a riser — no real protection.`, link: `${x.base}/network?sub=ill` })
+    })
+    return { issues, checked: ups.length + circuits.filter(c => c.protectionPairId).length }
+  },
   V10(x) {
     const issues = []
     const dupCheck = (items, type, link) => {
@@ -2953,16 +3002,16 @@ export function captureDesign(projectId) {
     towers: towers.map(t => item(t.code, `Tower ${t.code}`, { name: t.name, type: t.type, status: t.status })),
     floors: _floors.filter(f => towers.some(t => t.id === f.towerId)).map(f => item(`${tCode(f.towerId)}/${f.code}`, `Floor ${tCode(f.towerId)}-${f.code}`, {})),
     shafts: _shafts.filter(s => towers.some(t => t.id === s.towerId)).map(s => item(`${tCode(s.towerId)}/${s.code}`, `Shaft ${tCode(s.towerId)}-${s.code}`, { type: s.type })),
-    units: _units.filter(u => u.projectId === projectId).map(u => item(`${tCode(u.towerId)}/${u.code}`, `Unit ${tCode(u.towerId)}-${u.code}`, { type: u.type, coveredBy: u.coveringFatId ? fatLbl(u.coveringFatId) : '' })),
+    units: _units.filter(u => u.projectId === projectId).map(u => item(`${tCode(u.towerId)}/${u.code}`, `Unit ${tCode(u.towerId)}-${u.code}`, { type: u.type, coveredBy: u.coveringFatId ? fatLbl(u.coveringFatId) : '', drop: u.status !== 'Passed' ? (u.estDropLengthM ?? null) : null })),
     fats: fats.map(f => item(f.shortLabel, `FAT ${f.shortLabel}`, {
-      ratio: f.splitterRatio, ports: f.portCapacity, served: f.servedFloorIds.map(fCode).sort().join(','), fedBy: f.linkedS1Label || '—',
+      ratio: f.splitterRatio, ports: f.portCapacity, physical: f.physicalPorts, served: f.servedFloorIds.map(fCode).sort().join(','), fedBy: f.linkedS1Label || '—',
       geo: f.geo?.lat != null ? `${Number(f.geo.lat).toFixed(5)},${Number(f.geo.lng).toFixed(5)}` : '', retired: f.status === 'Retired',
     })),
     splitters: splitters.map(s => item(s.code, `Splitter ${s.code}`, {
       level: s.level, ratio: s.ratio, status: s.status,
       ...(s.level === 'S1' ? { pon: describePonPort(s.inputPonPortId), outputs: s.outputs.filter(o => o.toSplitterId).map(o => `${pad2(o.no)}=${fatLbl(_fats.find(f => f.s2SplitterId === o.toSplitterId)?.id)}`).join(' ') } : { parent: s.parentSplitterId ? `${getSplitter(s.parentSplitterId)?.code} out ${pad2(s.parentOutput)}` : '—' }),
     })),
-    frames: _frames.filter(f => f.projectId === projectId).map(f => item(f.code, `${f.kind} ${f.code}`, { ports: f.ports.length, patched: f.ports.filter(p => p.coreId).length })),
+    frames: _frames.filter(f => f.projectId === projectId).map(f => item(f.code, `${f.kind} ${f.code}`, { kind: f.kind, trays: f.trays, per: f.portsPerTray, ports: f.ports.length, patched: f.ports.filter(p => p.coreId).length })),
     cables: cables.map(c => item(c.code, `Cable ${c.code}`, {
       type: c.type, fibres: c.fiberCount, lengthM: c.lengthM, status: c.status, service: c.service ?? 'BB', duct: ductCode(c.ductId),
       taps: (c.tapPoints ?? []).map(t => fatLbl(t.fatId)).sort().join(','),
@@ -2970,7 +3019,7 @@ export function captureDesign(projectId) {
     cores: cables.flatMap(c => getCores(c.id).map(k => item(`${c.code}#${k.no}`, `${c.code} core ${pad2(k.no)}`, {
       state: k.state, feeds: k.bEnd?.kind === 'FAT' ? fatLbl(k.bEnd.refId) : k.carries ? `${getSplitter(k.carries.splitterId)?.code} out ${pad2(k.carries.output)}` : '',
     }))),
-    ducts: _ducts.filter(d => d.projectId === projectId).map(d => item(d.code, `Duct ${d.code}`, { sizeMm: d.sizeMm, use: d.use, capacity: d.capacityCables, legacy: d.legacyCables, cables: d.cables.map(ductCableCode).sort().join(',') })),
+    ducts: _ducts.filter(d => d.projectId === projectId).map(d => item(d.code, `Duct ${d.code}`, { sizeMm: d.sizeMm, use: d.use, capacity: d.capacityCables, legacy: d.legacyCables, lengthM: ductLengthM(d), cables: d.cables.map(ductCableCode).sort().join(',') })),
     settings: [item('power', 'Power settings', flat(_settings.power))],
     optics: [...new Set(getProjectPonPorts(projectId).map(p => p.oltId))].map(id => { const o = hierarchyStore.getOLTs().find(z => z.id === id); const op = getOltOptics(id); return item(o?.name ?? id, `OLT ${o?.name ?? id}`, { class: op.opticsClass, txDbm: op.txDbm }) }),
   })
@@ -3087,6 +3136,7 @@ export function approveDesignVersion(projectId, by = 'System', note = '') {
   }))
   notify()
   audit({ action: 'Edit', module: 'FTTH', details: `Design v${last.no} of ${project.code} approved and frozen by ${by}` })
+  generateBom(projectId, last.no, by)
 }
 
 export function rejectDesignVersion(projectId, reason, by = 'System') {
@@ -3123,6 +3173,537 @@ function seedDesignVersions() {
   if (k) setCore({ ...k, state: 'Free' })
   _cables = _cables.map(c => (c.code === 'RSR-H1-S2-01' ? { ...c, lengthM: 45 } : c))
   patchProject(m1.id, p => ({ ...p, overrides: p.overrides ?? [], designVersions: [v1, mkVersion(2, 'Draft', by, 'Riser re-measured; spare core re-lit')] }))
+}
+
+// ── Bill of Materials + reconciliation (P2-5 A) ──────────────────────────
+
+const BOM_STATUSES = ['Draft', 'Issued', 'Closed']
+let _isrSeq = 0
+const r1 = v => Math.round(v * 10) / 10
+const pad4 = n => String(n).padStart(4, '0')
+
+// Reads the existing product catalogue; "Unmapped" when nothing matches.
+function inventoryItem(...patterns) {
+  const prods = getProducts()
+  for (const re of patterns) {
+    const p = prods.find(x => re.test(x.name ?? ''))
+    if (p) return { itemCode: p.id, itemName: p.name }
+  }
+  return { itemCode: 'Unmapped', itemName: '' }
+}
+
+// Round up to drum sizes (e.g. 1000 / 2000 m): whole big drums, then the smallest drum that covers the rest.
+export function drumPlan(metres, sizes = _settings.drumSizesM) {
+  const s = [...sizes].sort((a, b) => a - b)
+  if (!s.length || metres <= 0) return { total: metres, text: '' }
+  let left = metres, big = 0
+  const max = s[s.length - 1]
+  while (left > max) { left -= max; big += 1 }
+  const last = s.find(x => x >= left) ?? max
+  const parts = []
+  if (big) parts.push(`${big} × ${max} m`)
+  parts.push(`1 × ${last} m`)
+  return { total: big * max + last, text: parts.join(' + ') }
+}
+
+export function ductLengthM(d) {
+  if (d.shaftId) {
+    const sh = _shafts.find(s => s.id === d.shaftId)
+    const a = _floors.find(f => f.id === sh?.floorFromId), b = _floors.find(f => f.id === sh?.floorToId)
+    const n = a && b ? Math.abs((b.seq ?? 0) - (a.seq ?? 0)) + 1 : 1
+    return r1(n * _settings.floorHeightM)
+  }
+  return Math.max(10, ...d.cables.map(id => _cables.find(c => c.id === id)?.lengthM ?? 0))
+}
+
+export function generateBom(projectId, versionNo, by = 'System') {
+  const project = getFtthProject(projectId)
+  const version = project?.designVersions?.find(v => v.no === Number(versionNo))
+  if (!version) throw new Error('Design version not found.')
+  if (!frozen(version) || !version.snapshot) throw new Error('A BoM is generated from approved versions only.')
+  const snap = version.snapshot
+  const pct = _settings.cableAllowancePct
+  const lines = []
+  const buckets = new Map()
+  const add = (group, key, description, unit, qty, source, { item = inventoryItem(), cable = false, noWastage = false } = {}) => {
+    let b = buckets.get(key)
+    if (!b) { b = { group, key, description, unit, designQty: 0, source: [], ...item, cable, noWastage }; buckets.set(key, b); lines.push(b) }
+    b.designQty += qty
+    if (source) b.source.push(source)
+  }
+  snap.fats.filter(f => !f.data.retired).forEach(f => add('FAT boxes', `FAT|${f.data.physical}|${f.data.ratio}`, `FAT ${f.data.physical}-port with ${f.data.ratio} PLC`, 'pcs', 1, f.label.replace('FAT ', ''), { item: inventoryItem(new RegExp(`${f.data.physical}-port FAT`, 'i')) }))
+  snap.splitters.filter(s => s.data.level === 'S1' && s.data.status !== 'Retired').forEach(s => add('Splitters', `SPL|S1|${s.data.ratio}`, `S1 ${s.data.ratio} PLC splitter`, 'pcs', 1, s.key, { item: inventoryItem(new RegExp(`${s.data.ratio} PLC`, 'i')) }))
+  snap.frames.forEach(f => {
+    const d = f.data
+    const name = d.kind === 'IFMS' ? 'ILL FMS' : d.kind === 'Entry' ? 'Entry FMS' : d.kind
+    add('Frames', `FRM|${d.kind}|${d.trays}x${d.per}`, `${name} ${d.trays} tray × ${d.per} ports`, 'pcs', 1, f.key, { item: inventoryItem(new RegExp(d.kind === 'ODF' ? 'ODF' : 'FMS|Splice Enclosure', 'i')) })
+  })
+  snap.cables.filter(c => c.data.status !== 'Retired').forEach(c => add('Cable (metres)', `CAB|${c.data.type}|${c.data.fibres}`, `${c.data.type} cable ${c.data.fibres}F`, 'm', c.data.lengthM ?? 0, c.key, { cable: true, item: inventoryItem(new RegExp(`${c.data.fibres} Core Fiber`, 'i')) }))
+  snap.units.filter(u => u.data.drop != null).forEach(u => add('Cable (metres)', 'CAB|Drop|2', 'Drop cable 2F (planned drops)', 'm', u.data.drop, u.key, { cable: true, noWastage: true, item: inventoryItem(/Drop Wire/i) }))
+  snap.ducts.filter(d => d.data.use !== 'Spare').forEach(d => add('Ducts / PVC', `DUCT|${d.data.sizeMm}|${d.data.use}`, `${d.data.sizeMm} mm HDPE duct (${d.data.use})`, 'm', d.data.lengthM ?? 0, d.key, { item: inventoryItem(new RegExp(`${d.data.sizeMm}mm`, 'i')) }))
+  const patched = snap.frames.filter(f => f.data.kind !== 'FMS' && f.data.kind !== 'Entry').reduce((n, f) => n + f.data.patched, 0)
+  const splices = snap.frames.filter(f => f.data.kind === 'FMS').reduce((n, f) => n + f.data.patched, 0) + snap.cables.reduce((n, c) => n + (c.data.taps ? c.data.taps.split(',').length : 0), 0)
+  const fatCount = snap.fats.filter(f => !f.data.retired).length
+  const con = (key, desc, qty, re) => qty > 0 && add('Consumables', key, desc, 'pcs', qty, `${qty} from design`, { item: inventoryItem(re) })
+  con('CON|PATCH', 'Patch cords (1 per patched frame port)', patched, /patch cord/i)
+  con('CON|PIGTAIL', 'Pigtails (1 per splice)', splices, /pigtail/i)
+  con('CON|SLEEVE', 'Splice protection sleeves (1 per splice)', splices, /sleeve/i)
+  con('CON|LABEL', 'FAT labels / QR stickers (1 per FAT)', fatCount, /label|qr/i)
+
+  lines.forEach(l => {
+    l.designQty = r1(l.designQty)
+    l.allowanceQty = l.cable ? Math.ceil((l.designQty * pct) / 100) : 0
+    l.totalQty = r1(l.designQty + l.allowanceQty)
+    l.drum = l.cable && !l.noWastage ? drumPlan(l.totalQty).text : ''
+    l.source = l.source.length > 6 ? [...l.source.slice(0, 6), `+${l.source.length - 6} more`] : l.source
+    delete l.cable
+  })
+  const bom = { id: newId(), versionNo: version.no, generatedAt: nowIso(), generatedBy: by, status: 'Draft', lines, issuedAt: null, issuedBy: null, isrRef: null, issues: [], returns: [] }
+  patchProject(projectId, p => ({ ...p, boms: [...(p.boms ?? []).filter(b => !(b.versionNo === version.no && b.status === 'Draft')), bom] }))
+  notify()
+  audit({ action: 'Create', module: 'FTTH', details: `BoM generated for ${project.code} design v${version.no} (${lines.length} lines) by ${by}` })
+  return bom
+}
+
+export function getBoms(projectId) { return [...(getFtthProject(projectId)?.boms ?? [])].sort((a, b) => b.generatedAt.localeCompare(a.generatedAt)) }
+const findBom = (projectId, bomId) => {
+  const bom = (getFtthProject(projectId)?.boms ?? []).find(b => b.id === bomId)
+  if (!bom) throw new Error('BoM not found.')
+  return bom
+}
+const patchBom = (projectId, bomId, fn) => patchProject(projectId, p => ({ ...p, boms: p.boms.map(b => (b.id === bomId ? fn(b) : b)) }))
+
+// Stores issue request: a stub reference (no stores module takes project BoMs yet).
+export function issueBom(projectId, bomId, by = 'System', storeId = '') {
+  const bom = findBom(projectId, bomId)
+  if (bom.status !== 'Draft') throw new Error(`This BoM is already ${bom.status}.`)
+  _isrSeq += 1
+  const isrRef = `ISR-${pad4(_isrSeq)}`
+  patchBom(projectId, bomId, b => ({ ...b, status: 'Issued', issuedAt: nowIso(), issuedBy: by, isrRef, storeId }))
+  notify()
+  audit({ action: 'Edit', module: 'FTTH', details: `BoM v${bom.versionNo} issued to stores as ${isrRef} by ${by}` })
+  return isrRef
+}
+
+export function closeBom(projectId, bomId, by = 'System') {
+  const bom = findBom(projectId, bomId)
+  if (bom.status !== 'Issued') throw new Error('Only an Issued BoM can be closed.')
+  patchBom(projectId, bomId, b => ({ ...b, status: 'Closed', closedAt: nowIso() }))
+  notify()
+  audit({ action: 'Edit', module: 'FTTH', details: `BoM v${bom.versionNo} closed by ${by}` })
+}
+
+function recordEntry(kind, projectId, bomId, { lineKey, qty, date, drumNo = '', storeId = '' }, by) {
+  const bom = findBom(projectId, bomId)
+  if (bom.status !== 'Issued') throw new Error('Issue the BoM to stores before recording movements.')
+  const line = bom.lines.find(l => l.key === lineKey)
+  if (!line) throw new Error('Pick a BoM line.')
+  const q = Number(qty)
+  if (!q || q <= 0 || Number.isNaN(q)) throw new Error('Enter a quantity above zero.')
+  if (!date) throw new Error('Enter a date.')
+  if (kind === 'return') {
+    const issued = bom.issues.filter(e => e.lineKey === lineKey).reduce((n, e) => n + e.qty, 0)
+    const back = bom.returns.filter(e => e.lineKey === lineKey).reduce((n, e) => n + e.qty, 0)
+    if (q > issued - back + 1e-9) throw new Error(`Only ${r1(issued - back)} ${line.unit} can still be returned for this line.`)
+  }
+  const entry = { id: newId(), lineKey, qty: q, date, drumNo: String(drumNo ?? '').trim(), storeId, by, at: nowIso() }
+  patchBom(projectId, bomId, b => (kind === 'issue' ? { ...b, issues: [...b.issues, entry] } : { ...b, returns: [...b.returns, entry] }))
+  notify()
+  audit({ action: 'Edit', module: 'FTTH', details: `BoM v${bom.versionNo}: ${kind} ${q} ${line.unit} of ${line.description} by ${by}` })
+  return entry
+}
+export const recordMaterialIssue = (projectId, bomId, input, by = 'System') => recordEntry('issue', projectId, bomId, input, by)
+export const recordMaterialReturn = (projectId, bomId, input, by = 'System') => recordEntry('return', projectId, bomId, input, by)
+
+export function setCableActualLength(cableId, metres, by = 'System') {
+  const c = getCable(cableId)
+  if (!c) throw new Error('Cable not found.')
+  const v = metres === '' || metres == null ? null : Number(metres)
+  if (v != null && (Number.isNaN(v) || v < 0)) throw new Error('Enter a valid length in metres.')
+  setCable({ ...c, actualLengthM: v, history: [...c.history, hist(by, 'Actual length', v == null ? 'reset to planned' : `${v} m`)] })
+  notify()
+  audit({ action: 'Edit', module: 'FTTH', details: `Cable ${c.code} actual length ${v ?? 'reset'} m by ${by}` })
+}
+
+const BUILT_CABLE = ['Laid', 'Spliced', 'Tested']
+// What is physically built right now, keyed like the BoM lines.
+function liveInstalled(projectId) {
+  const inst = {}
+  const addI = (k, q) => { inst[k] = (inst[k] ?? 0) + q }
+  _fats.filter(f => f.projectId === projectId && (f.status === 'Installed' || f.status === 'Active')).forEach(f => { addI(`FAT|${f.physicalPorts}|${f.splitterRatio}`, 1); addI('CON|LABEL', 1) })
+  _splitters.filter(s => s.projectId === projectId && s.level === 'S1' && s.status === 'Installed').forEach(s => addI(`SPL|S1|${s.ratio}`, 1))
+  _frames.filter(f => f.projectId === projectId).forEach(f => {
+    if (f.status === 'Installed') addI(`FRM|${f.kind}|${f.trays}x${f.portsPerTray}`, 1)
+    const n = f.ports.filter(p => p.coreId).length
+    if (f.kind === 'FMS') { addI('CON|PIGTAIL', n); addI('CON|SLEEVE', n) } else if (f.kind !== 'Entry') addI('CON|PATCH', n)
+  })
+  _cables.filter(c => c.projectId === projectId && BUILT_CABLE.includes(c.status)).forEach(c => {
+    addI(`CAB|${c.type}|${c.fiberCount}`, c.actualLengthM ?? c.lengthM ?? 0)
+    ;(c.tapPoints ?? []).forEach(() => { addI('CON|PIGTAIL', 1); addI('CON|SLEEVE', 1) })
+  })
+  const fatIds = _fats.filter(f => f.projectId === projectId).map(f => f.id)
+  _fatPorts.filter(p => fatIds.includes(p.fatId) && (p.state === 'Active' || p.state === 'Suspended')).forEach(p => addI('CAB|Drop|2', p.dropLengthM ?? _units.find(u => u.id === p.unitId)?.estDropLengthM ?? 0))
+  _ducts.filter(d => d.projectId === projectId && d.status === 'Installed').forEach(d => addI(`DUCT|${d.sizeMm}|${d.use}`, ductLengthM(d)))
+  return inst
+}
+
+export function getBomReconciliation(projectId, bomId) {
+  const bom = findBom(projectId, bomId)
+  const inst = liveInstalled(projectId)
+  const sum = (list, k) => r1(list.filter(e => e.lineKey === k).reduce((n, e) => n + e.qty, 0))
+  const rows = bom.lines.map(l => {
+    const issued = sum(bom.issues, l.key), returned = sum(bom.returns, l.key)
+    const installed = r1(inst[l.key] ?? 0)
+    const wastage = r1(issued - installed - returned)
+    const wastagePct = issued > 0 ? r1((wastage / issued) * 100) : 0
+    const status = installed <= 0 ? 'Pending' : Math.abs(installed - l.designQty) < 0.05 ? 'Installed' : 'Deviated'
+    return { line: l, issued, installed, returned, wastage, wastagePct, flagged: !l.noWastage && issued > 0 && wastagePct > _settings.wastageFlagPct, status }
+  })
+  return { bom, rows, flagged: rows.filter(r => r.flagged).length }
+}
+
+// ── ILL: dedicated path (P2-5 B) ─────────────────────────────────────────
+// Core switches, uplinks (path A / B), ILL FMS (kind 'IFMS') and ILL circuits.
+// Nothing here shares a core, cable, duct or frame with broadband.
+
+export const SWITCH_PORT_ROLES = ['OLT-uplink', 'ILL-customer', 'Uplink', 'Spare']
+export const ILL_STATUSES = ['Planned', 'Active', 'Suspended', 'Ceased']
+export const ILL_SLAS = ['99.5%', '99.9%', '99.95%']
+
+let _switches = []
+let _circuits = []
+let _uplinks = []
+
+export function getSwitches(projectId) { return _switches.filter(s => s.projectId === projectId) }
+export function getSwitch(id) { return _switches.find(s => s.id === id) ?? null }
+export function getIllCircuits(projectId) { return _circuits.filter(c => c.projectId === projectId).sort((a, b) => a.code.localeCompare(b.code)) }
+export function getIllCircuit(id) { return _circuits.find(c => c.id === id) ?? null }
+export function getUplinks(projectId) { return _uplinks.filter(u => u.projectId === projectId) }
+
+const illRiserOf = projectId => _cables.filter(c => c.projectId === projectId && c.type === 'ILL' && c.service === 'ILL' && c.shaftId && c.status !== 'Retired')
+const portLabel = (sw, no) => `${sw?.code ?? '?'} P${pad2(no)}`
+export const describeSwitchPort = ref => portLabel(getSwitch(ref?.switchId), ref?.no)
+export const describeIfmsPort = ref => { const f = getFrame(ref?.frameId); return f ? `${f.code} ${framePortLabel(f, ref.portNo)}` : '—' }
+
+export function getIllCapacity(projectId) {
+  const sw = getSwitches(projectId).flatMap(s => s.ports.filter(p => p.role === 'ILL-customer'))
+  const ifmsPorts = _frames.filter(f => f.projectId === projectId && f.kind === 'IFMS').flatMap(f => f.ports)
+  const cores = illRiserOf(projectId).flatMap(c => getCores(c.id)).filter(k => k.state !== 'Faulty' && k.state !== 'Dark')
+  const ducts = _ducts.filter(d => d.projectId === projectId && d.use === 'ILL')
+  const fill = ducts.length ? Math.max(...ducts.map(d => getDuctFill(d).pct)) : 0
+  return {
+    switchPorts: { used: sw.filter(p => p.state !== 'Free').length, free: sw.filter(p => p.state === 'Free').length },
+    ifmsPorts: { used: ifmsPorts.filter(p => p.state !== 'Free').length, free: ifmsPorts.filter(p => p.state === 'Free').length },
+    cores: { used: cores.filter(k => k.state !== 'Free').length, free: cores.filter(k => k.state === 'Free').length },
+    ductFillPct: fill, ductCount: ducts.length,
+  }
+}
+
+// Path A vs path B, element by element. shared[] drives the red flag on the POP.
+export function getUplinkDiversity(projectId) {
+  return getUplinks(projectId).map(u => {
+    const sw = getSwitch(u.switchId)
+    const shared = []
+    const same = (a, b) => a != null && a !== '' && a === b
+    if (same(u.pathA?.chamber, u.pathB?.chamber)) shared.push({ element: 'Chamber', value: u.pathA.chamber })
+    if (same(u.pathA?.ductId, u.pathB?.ductId)) shared.push({ element: 'Duct', value: _ducts.find(d => d.id === u.pathA.ductId)?.code ?? u.pathA.ductId })
+    if (same(u.pathA?.cableId, u.pathB?.cableId)) shared.push({ element: 'Cable', value: getCable(u.pathA.cableId)?.code ?? '' })
+    if (same(u.pathA?.entryFmsPortRef?.frameId, u.pathB?.entryFmsPortRef?.frameId)) shared.push({ element: 'FMS', value: getFrame(u.pathA.entryFmsPortRef.frameId)?.code ?? '' })
+    const describe = p => ({
+      chamber: p?.chamber || '—', duct: _ducts.find(d => d.id === p?.ductId)?.code ?? '—', cable: getCable(p?.cableId)?.code ?? '—',
+      fms: p?.entryFmsPortRef ? describeIfmsPort({ frameId: p.entryFmsPortRef.frameId, portNo: p.entryFmsPortRef.portNo }) : '—',
+    })
+    return { id: u.id, switchId: u.switchId, switchCode: sw?.code ?? '?', a: describe(u.pathA), b: describe(u.pathB), shared, complete: !!u.pathA && !!u.pathB }
+  })
+}
+
+// A free ILL-customer switch port, IFMS port and core pair (+ spare) for a unit's tower.
+export function suggestIllAllocation(unitId, coreCount = 2) {
+  const unit = getUnit(unitId)
+  const tower = unit ? getTower(unit.towerId) : null
+  const out = { unit, tower, switchPort: null, ifmsPort: null, riser: null, coreIds: [], spareCoreId: null, duct: null, issues: [], warnings: [] }
+  if (!unit || !tower) { out.issues.push('Unit not found.'); return out }
+  const pid = unit.projectId
+  const shaftIds = getShafts(tower.id).map(s => s.id)
+  const ducts = _ducts.filter(d => d.projectId === pid && d.use === 'ILL' && shaftIds.includes(d.shaftId))
+  syncShaftDucts()
+  const duct = _ducts.filter(d => d.projectId === pid && d.use === 'ILL' && shaftIds.includes(d.shaftId)).sort((a, b) => getDuctFill(a).pct - getDuctFill(b).pct)[0] ?? ducts[0]
+  out.duct = duct ?? null
+  if (!duct) out.issues.push(`No ILL duct in tower ${tower.code}.`)
+  else {
+    const f = getDuctFill(duct)
+    if (f.block) out.issues.push(`ILL duct ${duct.code} is ${f.pct}% full (limit ${_settings.ductBlockPct}%).`)
+    else if (f.warn) out.warnings.push(`ILL duct ${duct.code} is ${f.pct}% full.`)
+  }
+  const risers = illRiserOf(pid).filter(c => shaftIds.includes(c.shaftId))
+  const riser = risers.find(c => getCores(c.id).filter(k => k.state === 'Free').length >= coreCount) ?? risers[0]
+  out.riser = riser ?? null
+  if (!riser) out.issues.push(`No ILL riser cable in tower ${tower.code}.`)
+  else {
+    const free = getCores(riser.id).filter(k => k.state === 'Free')
+    if (free.length < coreCount) out.issues.push(`${riser.code} has ${free.length} free core(s); ${coreCount} needed.`)
+    else {
+      out.coreIds = free.slice(0, coreCount).map(k => k.id)
+      const spare = free[coreCount]
+      out.spareCoreId = spare?.id ?? null
+      if (!spare) out.warnings.push('No spare core left on the ILL riser.')
+    }
+  }
+  const frame = _frames.find(f => f.projectId === pid && f.kind === 'IFMS' && f.ports.some(p => p.state === 'Free'))
+  if (!frame) out.issues.push('No free port on an ILL FMS (IFMS).')
+  else out.ifmsPort = { frameId: frame.id, portNo: frame.ports.find(p => p.state === 'Free').no }
+  const sw = getSwitches(pid).find(s => s.ports.some(p => p.role === 'ILL-customer' && p.state === 'Free'))
+  if (!sw) out.issues.push('No free ILL-customer port on a core switch.')
+  else out.switchPort = { switchId: sw.id, no: sw.ports.find(p => p.role === 'ILL-customer' && p.state === 'Free').no }
+  return out
+}
+
+// Used by checkUnitFeasibility(unit, 'ILL').
+function illFeasibility(unit, base) {
+  const alloc = suggestIllAllocation(unit.id)
+  const result = alloc.issues.length ? 'Not feasible' : alloc.warnings.length ? 'Feasible with warning' : 'Feasible'
+  return { ...base, result, reasons: [...alloc.issues, ...alloc.warnings], unit, tower: alloc.tower, floor: getFloor(unit.floorId), project: getFtthProject(unit.projectId), ill: alloc }
+}
+
+function nextCircuitCode(project) {
+  const prefix = `${project.code}-ILL-`
+  const seqs = _circuits.filter(c => c.code.startsWith(prefix)).map(c => Number(c.code.slice(prefix.length)) || 0)
+  return `${prefix}${pad4((seqs.length ? Math.max(...seqs) : 0) + 1)}`
+}
+
+function setSwitchPort(switchId, no, patch) {
+  _switches = _switches.map(s => (s.id === switchId ? { ...s, ports: s.ports.map(p => (p.no === no ? { ...p, ...patch } : p)) } : s))
+}
+function setFramePort(frameId, no, patch, entry) {
+  const f = getFrame(frameId)
+  setFrame({ ...f, ports: f.ports.map(p => (p.no === no ? { ...p, ...patch } : p)), history: entry ? [...f.history, entry] : f.history })
+}
+
+// input: { projectId, customerId|leadId, unitId, bandwidthMbps, vlan, ipBlock, sla, rfsDate,
+//   switchPortRef:{switchId,no}, ifmsPortRef:{frameId,portNo}, coreIds[1..2], spareCoreId }
+export function createIllCircuit(input, by = 'System') {
+  const project = getFtthProject(input.projectId)
+  if (!project) throw new Error('Project not found.')
+  const errors = {}
+  const unit = getUnit(input.unitId)
+  if (!input.customerId && !input.leadId) errors.customerId = 'Pick a customer or a lead.'
+  if (!unit || unit.projectId !== project.id) errors.unitId = 'Pick a unit of this project.'
+  const bw = Number(input.bandwidthMbps)
+  if (!bw || bw <= 0) errors.bandwidthMbps = 'Enter the bandwidth in Mbps.'
+  const vlan = Number(input.vlan)
+  if (!Number.isInteger(vlan) || vlan < 1 || vlan > 4094) errors.vlan = 'VLAN must be 1–4094.'
+  else if (_circuits.some(c => c.projectId === project.id && c.vlan === vlan && c.status !== 'Ceased' && c.protectionPairId !== input.protectionOf && c.id !== input.protectionOf)) errors.vlan = `VLAN ${vlan} is already used by another circuit.`
+  const sw = getSwitch(input.switchPortRef?.switchId)
+  const swPort = sw?.ports.find(p => p.no === input.switchPortRef?.no)
+  if (!swPort) errors.switchPortRef = 'Pick a core-switch port.'
+  else if (swPort.role !== 'ILL-customer') errors.switchPortRef = `${portLabel(sw, swPort.no)} is a ${swPort.role} port — only ILL-customer ports can carry a circuit (V8).`
+  else if (swPort.state !== 'Free') errors.switchPortRef = `${portLabel(sw, swPort.no)} is not free.`
+  const frame = getFrame(input.ifmsPortRef?.frameId)
+  const fPort = frame?.ports.find(p => p.no === input.ifmsPortRef?.portNo)
+  if (!fPort) errors.ifmsPortRef = 'Pick an IFMS port.'
+  else if (frame.kind !== 'IFMS') errors.ifmsPortRef = `${frame.code} is not an ILL FMS (V8).`
+  else if (fPort.state !== 'Free') errors.ifmsPortRef = `${describeIfmsPort(input.ifmsPortRef)} is not free.`
+  const coreIds = input.coreIds ?? []
+  const cores = coreIds.map(getCore)
+  if (cores.length < 1 || cores.length > 2 || cores.some(c => !c)) errors.coreIds = 'Use 1 (BiDi) or 2 (Tx/Rx) cores.'
+  else if (cores.some(c => c.state !== 'Free')) errors.coreIds = 'Every core must be Free.'
+  else if (new Set(cores.map(c => c.cableId)).size > 1) errors.coreIds = 'Cores must be on one cable.'
+  const riser = cores[0] ? getCable(cores[0].cableId) : null
+  if (riser && (riser.type !== 'ILL' || riser.service !== 'ILL')) errors.coreIds = `${riser.code} is a broadband cable — ILL needs a dedicated ILL riser (V8).`
+  const spare = input.spareCoreId ? getCore(input.spareCoreId) : null
+  if (input.spareCoreId && (!spare || spare.state !== 'Free' || (riser && spare.cableId !== riser.id))) errors.spareCoreId = 'The spare core must be a Free core of the same riser.'
+  if (Object.keys(errors).length) fail(errors)
+
+  const at = nowIso()
+  const circuit = {
+    id: newId(), projectId: project.id, code: nextCircuitCode(project), customerId: input.customerId || null, leadId: input.leadId || null, unitId: unit.id,
+    bandwidthMbps: bw, vlan, ipBlock: String(input.ipBlock ?? '').trim(), switchPortRef: { switchId: sw.id, no: swPort.no },
+    ifmsPortRef: { frameId: frame.id, portNo: fPort.no }, coreIds, spareCoreId: spare?.id ?? null, riserCableId: riser.id, ductId: riser.ductId,
+    terminationBox: getFloor(unit.floorId)?.code ?? '', protectionPairId: null, rfsDate: input.rfsDate || null, sla: input.sla || ILL_SLAS[0],
+    lastMileM: unit.estDropLengthM ?? (input.lastMileM ? Number(input.lastMileM) : null), measuredLossDb: null, status: 'Planned', createdAt: at,
+    history: [{ at, by, action: 'Create', detail: `${bw} Mbps, VLAN ${vlan}` }],
+  }
+  _circuits = [..._circuits, circuit]
+  setSwitchPort(sw.id, swPort.no, { state: 'Reserved', circuitId: circuit.id })
+  setFramePort(frame.id, fPort.no, { state: 'Patched', coreId: coreIds[0], patchTo: { kind: 'ILL', refId: circuit.id } }, hist(by, 'Patch', `${circuit.code}`))
+  cores.forEach(c => setCore({ ...getCore(c.id), state: 'Reserved', aEnd: { kind: 'Frame', refId: frame.id, portNo: fPort.no }, bEnd: { kind: 'Box', refId: circuit.id, portNo: null }, carries: { illCircuitId: circuit.id } }))
+  if (spare) setCore({ ...getCore(spare.id), state: 'Reserved', carries: { illCircuitId: circuit.id, spare: true } })
+  notify()
+  audit({ action: 'Create', module: 'FTTH', details: `ILL circuit ${circuit.code} planned (${bw} Mbps) in ${project.code} by ${by}` })
+  return circuit
+}
+
+export function activateIllCircuit(circuitId, { measuredLossDb } = {}, by = 'System') {
+  const c = getIllCircuit(circuitId)
+  if (!c) throw new Error('Circuit not found.')
+  if (c.status !== 'Planned' && c.status !== 'Suspended') throw new Error(`${c.code} is ${c.status}.`)
+  const loss = measuredLossDb === '' || measuredLossDb == null ? NaN : Number(measuredLossDb)
+  if (Number.isNaN(loss) || loss <= 0 || loss > 30) throw new Error('Enter the measured loss in dB (0–30) to activate.')
+  _circuits = _circuits.map(x => (x.id === c.id ? { ...x, status: 'Active', measuredLossDb: loss, history: [...x.history, { at: nowIso(), by, action: 'Activate', detail: `measured ${loss} dB` }] } : x))
+  setSwitchPort(c.switchPortRef.switchId, c.switchPortRef.no, { state: 'Used' })
+  c.coreIds.forEach(id => setCore({ ...getCore(id), state: 'Used' }))
+  notify()
+  audit({ action: 'Edit', module: 'FTTH', details: `ILL circuit ${c.code} activated (${loss} dB) by ${by}` })
+}
+
+export function setIllCircuitStatus(circuitId, status, by = 'System') {
+  const c = getIllCircuit(circuitId)
+  if (!c) throw new Error('Circuit not found.')
+  if (!['Suspended', 'Ceased'].includes(status)) throw new Error('Use Activate for Active.')
+  _circuits = _circuits.map(x => (x.id === c.id ? { ...x, status, protectionPairId: status === 'Ceased' ? null : x.protectionPairId, history: [...x.history, { at: nowIso(), by, action: status, detail: '' }] } : x))
+  if (status === 'Ceased') {
+    setSwitchPort(c.switchPortRef.switchId, c.switchPortRef.no, { state: 'Free', circuitId: null })
+    setFramePort(c.ifmsPortRef.frameId, c.ifmsPortRef.portNo, { state: 'Free', coreId: null, patchTo: null }, hist(by, 'Release', c.code))
+    ;[...c.coreIds, c.spareCoreId].filter(Boolean).forEach(id => setCore({ ...getCore(id), state: 'Free', aEnd: null, bEnd: null, carries: null }))
+    _circuits = _circuits.map(x => (x.protectionPairId === c.id ? { ...x, protectionPairId: null } : x))
+  }
+  notify()
+  audit({ action: 'Edit', module: 'FTTH', details: `ILL circuit ${c.code} ${status} by ${by}` })
+}
+
+// A protection pair: a second circuit from a different switch or riser, linked both ways.
+export function linkProtectionPair(aId, bId, by = 'System') {
+  const a = getIllCircuit(aId), b = getIllCircuit(bId)
+  if (!a || !b || a.id === b.id) throw new Error('Pick two different circuits.')
+  if (a.projectId !== b.projectId) throw new Error('Circuits belong to different projects.')
+  if (a.protectionPairId || b.protectionPairId) throw new Error('One of the circuits already has a protection pair.')
+  if (a.switchPortRef.switchId === b.switchPortRef.switchId && a.riserCableId === b.riserCableId) throw new Error('A protection pair needs a different switch or a different riser.')
+  _circuits = _circuits.map(x => (x.id === a.id ? { ...x, protectionPairId: b.id } : x.id === b.id ? { ...x, protectionPairId: a.id } : x))
+  notify()
+  audit({ action: 'Edit', module: 'FTTH', details: `ILL protection pair ${a.code} ↔ ${b.code} by ${by}` })
+}
+
+// Guard: an ILL-customer port can't become an OLT uplink while it carries a circuit (V8).
+export function setSwitchPortRole(switchId, no, role, by = 'System') {
+  const sw = getSwitch(switchId), p = sw?.ports.find(x => x.no === no)
+  if (!p) throw new Error('Port not found.')
+  if (!SWITCH_PORT_ROLES.includes(role)) throw new Error('Unknown role.')
+  if (p.circuitId && role !== 'ILL-customer') throw new Error(`${portLabel(sw, no)} carries an ILL circuit — ILL customer ports are never shared with OLT uplinks (V8).`)
+  setSwitchPort(switchId, no, { role })
+  notify()
+  audit({ action: 'Edit', module: 'FTTH', details: `Switch port ${portLabel(sw, no)} role → ${role} by ${by}` })
+}
+
+// Customer Network Map for an ILL customer: premises → termination box → riser core(s) → IFMS → switch port.
+export function getCustomerIllPath(customerFtth) {
+  const c = customerFtth?.circuitId ? getIllCircuit(customerFtth.circuitId) : null
+  if (!c) return null
+  const project = getFtthProject(c.projectId)
+  const unit = getUnit(c.unitId)
+  const tower = unit ? getTower(unit.towerId) : null
+  const riser = getCable(c.riserCableId)
+  const sw = getSwitch(c.switchPortRef.switchId)
+  const ifms = getFrame(c.ifmsPortRef.frameId)
+  const base = `/ftth/projects/${c.projectId}`
+  const coreStatus = c.coreIds.some(id => getCore(id)?.state === 'Faulty') ? 'fault' : 'ok'
+  const planned = c.status === 'Planned' ? 'warn' : c.status === 'Suspended' ? 'warn' : c.status === 'Ceased' ? 'fault' : 'ok'
+  const hops = [
+    { type: 'premises', title: `Unit ${unit?.code ?? '—'}`, sub: `Tower ${tower?.code ?? '—'} · ${c.bandwidthMbps} Mbps · VLAN ${c.vlan}${c.ipBlock ? ` · ${c.ipBlock}` : ''} · ${c.status}`, status: planned, link: null },
+    { type: 'box', title: `Termination box · floor ${c.terminationBox || '—'}`, sub: `Last mile ${c.lastMileM ?? '—'} m · SLA ${c.sla}`, status: 'ok', link: null },
+    { type: 'riser', title: `${riser?.code ?? 'ILL riser'}`, sub: `Core ${c.coreIds.map(id => pad2(getCore(id)?.no ?? 0)).join(' + ')}${c.coreIds.length === 1 ? ' (BiDi)' : ' (Tx/Rx)'}${c.spareCoreId ? ` · spare ${pad2(getCore(c.spareCoreId)?.no ?? 0)}` : ' · no spare'}`, status: coreStatus, link: riser ? `${base}/network?sub=passive&panel=cables&cable=${riser.id}` : null },
+    { type: 'ifms', title: ifms ? `${ifms.code} ${framePortLabel(ifms, c.ifmsPortRef.portNo)}` : 'IFMS', sub: 'ILL FMS — never shared with broadband', status: 'ok', link: ifms ? `${base}/network?sub=passive&panel=frames&frame=${ifms.id}` : null },
+    { type: 'switch', title: `${sw?.code ?? 'Core switch'} P${pad2(c.switchPortRef.no)}`, sub: `${sw?.ports.find(p => p.no === c.switchPortRef.no)?.speed ?? ''} ${sw?.ports.find(p => p.no === c.switchPortRef.no)?.optic ?? ''} · ILL-customer port`, status: 'ok', link: `${base}/network?sub=ill` },
+  ]
+  return {
+    hops, health: hops.reduce((w, h) => (HOP_RANK[h.status] > HOP_RANK[w] ? h.status : w), 'ok'), circuit: c, project, unit, tower,
+    summary: { project: project ? `${project.code} · ${project.name}` : '—', unit: unit?.code ?? '—', circuit: c.code, loss: c.measuredLossDb != null ? `${c.measuredLossDb} dB measured` : 'not measured', protection: c.protectionPairId ? getIllCircuit(c.protectionPairId)?.code : 'none' },
+  }
+}
+
+// ── ILL seed (MUM0002 Lokhandwala Tech Park) ─────────────────────────────
+
+function seedIll() {
+  const project = _projects.find(p => p.code === 'MUM0002')
+  const t1 = project && _towers.find(t => t.projectId === project.id && t.code === 'T1')
+  const shaft = t1 && _shafts.find(s => s.towerId === t1.id && s.code === 'S1')
+  if (!shaft) return
+  const by = 'System'
+  syncShaftDucts()
+  const illDuct = _ducts.find(d => d.shaftId === shaft.id && d.use === 'ILL')
+  const gf = _floors.find(f => f.towerId === t1.id && f.code === 'GF')
+  const mkFrame = (kind, code, name, trays, per) => {
+    const fr = { id: newId(), projectId: project.id, kind, code, name, location: { kind: 'Tower', refId: t1.id, floorId: gf?.id ?? null }, trays, portsPerTray: per, ports: makePorts(trays, per), status: 'Installed', legacyName: '', history: [hist(by, 'Create', 'Seeded')] }
+    _frames = [..._frames, fr]
+    return fr
+  }
+  const mkCable = (code, fiber, from, to, lengthM, ductId, shaftId) => {
+    const c = { id: newId(), projectId: project.id, code, type: 'ILL', fiberCount: fiber, tubes: Math.ceil(fiber / 12), from, to, lengthM, ductId, shaftId, status: 'Tested', service: 'ILL', legacyName: '', tapPoints: [], history: [hist(by, 'Create', 'Seeded')], createdAt: nowIso() }
+    _cables = [..._cables, c]
+    _cores = [..._cores, ...buildCores(c.id, fiber)]
+    if (ductId) _ducts = _ducts.map(d => (d.id === ductId ? { ...d, cables: [...d.cables, c.id] } : d))
+    return c
+  }
+  const entryDuct = code => { const d = { id: newId(), projectId: project.id, code, sizeMm: 40, use: 'ILL', route: 'Building entry', shaftId: null, shaftDuctIndex: null, capacityCables: 10, legacyCables: 0, cables: [], status: 'Installed' }; _ducts = [..._ducts, d]; return d }
+  const ifms = mkFrame('IFMS', `${project.code}-IFMS01`, 'ILL FMS 01', 2, 12)
+  const efmsA = mkFrame('Entry', `${project.code}-EFMS01`, 'Entry FMS A', 1, 12)
+  const efmsB = mkFrame('Entry', `${project.code}-EFMS02`, 'Entry FMS B', 1, 12)
+  const dA = entryDuct('D-T1-ENTRY-A'), dB = entryDuct('D-T1-ENTRY-B')
+  const riser = mkCable('ILL-RSR-S1-01', 12, { kind: 'Frame', refId: ifms.id, portNo: null }, { kind: 'Box', refId: null, portNo: null }, 36, illDuct?.id ?? null, shaft.id)
+
+  const swPorts = (n, uplinks) => Array.from({ length: n }, (_, i) => {
+    const no = i + 1
+    const role = no <= uplinks ? 'Uplink' : no <= n - 2 ? 'ILL-customer' : 'Spare'
+    return { no, name: `Eth${no}`, speed: no <= uplinks || no % 4 === 0 ? '10G' : '1G', optic: no <= uplinks || no % 4 === 0 ? 'SFP+' : 'SFP', role, state: no <= uplinks ? 'Used' : 'Free', circuitId: null }
+  })
+  const sw1 = { id: newId(), projectId: project.id, code: `CSW-${project.code}-01`, name: 'Core switch 01', location: 'Lokhandwala POP', ports: swPorts(12, 2) }
+  const sw2 = { id: newId(), projectId: project.id, code: `CSW-${project.code}-02`, name: 'Core switch 02', location: 'Lokhandwala POP', ports: swPorts(8, 1) }
+  _switches = [..._switches, sw1, sw2]
+  const upA = mkCable(`UPL-${project.code}-A`, 12, { kind: 'Frame', refId: efmsA.id, portNo: null }, { kind: 'Switch', refId: sw1.id, portNo: 1 }, 240, dA.id, null)
+  const upB = mkCable(`UPL-${project.code}-B`, 12, { kind: 'Frame', refId: efmsB.id, portNo: null }, { kind: 'Switch', refId: sw1.id, portNo: 2 }, 310, dB.id, null)
+  ;[[efmsA, upA], [efmsB, upB]].forEach(([fr, cab]) => {
+    const k = getCores(cab.id)[0]
+    setCore({ ...k, state: 'Used', aEnd: { kind: 'Frame', refId: fr.id, portNo: 1 }, bEnd: { kind: 'Switch', refId: sw1.id, portNo: fr === efmsA ? 1 : 2 } })
+    setFramePort(fr.id, 1, { state: 'Patched', coreId: k.id, patchTo: { kind: 'Uplink', refId: cab.id } })
+  })
+  // Both paths run through the same street chamber — the V9 red flag.
+  _uplinks = [..._uplinks, { id: newId(), projectId: project.id, switchId: sw1.id,
+    pathA: { entryFmsPortRef: { frameId: efmsA.id, portNo: 1 }, cableId: upA.id, ductId: dA.id, chamber: 'CH-12' },
+    pathB: { entryFmsPortRef: { frameId: efmsB.id, portNo: 1 }, cableId: upB.id, ductId: dB.id, chamber: 'CH-12' } }]
+
+  const customers = getAllCustomers().filter(c => !String(c.id).startsWith('RES-'))
+  const pool = customers.length >= 2 ? customers : getAllCustomers()
+  const unitOf = code => _units.find(u => u.towerId === t1.id && u.code === code)
+  const mk = (n, o) => {
+    const unit = unitOf(o.unit)
+    const rc = getCores(riser.id)
+    const at = nowIso()
+    const c = {
+      id: newId(), projectId: project.id, code: `${project.code}-ILL-${pad4(n)}`, customerId: o.customerId, leadId: null, unitId: unit?.id ?? null,
+      bandwidthMbps: o.bw, vlan: o.vlan, ipBlock: o.ip, switchPortRef: { switchId: o.sw.id, no: o.swNo }, ifmsPortRef: { frameId: ifms.id, portNo: o.ifmsNo },
+      coreIds: o.cores.map(i => rc[i - 1].id), spareCoreId: rc[o.spare - 1].id, riserCableId: riser.id, ductId: riser.ductId, terminationBox: o.floor,
+      protectionPairId: null, rfsDate: null, sla: o.sla, lastMileM: o.lastMile, measuredLossDb: o.loss, status: o.status, createdAt: at,
+      history: [{ at, by, action: 'Create', detail: 'Seeded' }],
+    }
+    _circuits = [..._circuits, c]
+    setSwitchPort(o.sw.id, o.swNo, { state: o.status === 'Active' ? 'Used' : 'Reserved', circuitId: c.id })
+    setFramePort(ifms.id, o.ifmsNo, { state: 'Patched', coreId: c.coreIds[0], patchTo: { kind: 'ILL', refId: c.id } })
+    c.coreIds.forEach(id => setCore({ ...getCore(id), state: o.status === 'Active' ? 'Used' : 'Reserved', aEnd: { kind: 'Frame', refId: ifms.id, portNo: o.ifmsNo }, bEnd: { kind: 'Box', refId: c.id, portNo: null }, carries: { illCircuitId: c.id } }))
+    setCore({ ...getCore(c.spareCoreId), state: 'Reserved', carries: { illCircuitId: c.id, spare: true } })
+    return c
+  }
+  const c1 = mk(1, { customerId: pool[0]?.id ?? null, unit: '0301', bw: 100, vlan: 1001, ip: '103.20.4.0/29', sw: sw1, swNo: 3, ifmsNo: 1, cores: [1], spare: 2, floor: '03', sla: '99.5%', lastMile: 25, loss: 2.4, status: 'Active' })
+  const c2 = mk(2, { customerId: pool[1]?.id ?? pool[0]?.id ?? null, unit: '0601', bw: 1000, vlan: 1002, ip: '103.20.4.8/29', sw: sw1, swNo: 4, ifmsNo: 2, cores: [3, 4], spare: 5, floor: '06', sla: '99.9%', lastMile: 30, loss: 3.1, status: 'Active' })
+  const c3 = mk(3, { customerId: pool[1]?.id ?? pool[0]?.id ?? null, unit: '0601', bw: 1000, vlan: 1002, ip: '103.20.4.8/29', sw: sw2, swNo: 2, ifmsNo: 3, cores: [6], spare: 7, floor: '06', sla: '99.9%', lastMile: 30, loss: null, status: 'Planned' })
+  _circuits = _circuits.map(c => (c.id === c2.id ? { ...c, protectionPairId: c3.id } : c.id === c3.id ? { ...c, protectionPairId: c2.id } : c))
+  ;[[c1, 'Active'], [c2, 'Active']].forEach(([c]) => {
+    if (c.customerId) { try { updateCustomer(c.customerId, { ftth: { projectId: project.id, unitId: c.unitId, circuitId: c.id, service: 'ILL' } }) } catch { /* customer record unavailable */ } }
+  })
+}
+
+// ── BoM seed (MUM0001 v1) ────────────────────────────────────────────────
+
+function seedBom() {
+  const m1 = _projects.find(p => p.code === 'MUM0001')
+  if (!m1) return
+  const by = 'System'
+  const bom = generateBom(m1.id, 1, by)
+  issueBom(m1.id, bom.id, 'Project Head')
+  const date = new Date(Date.now() - 12 * 864e5).toISOString().slice(0, 10)
+  bom.lines.forEach(l => {
+    const riser24 = l.key === 'CAB|Riser|24'
+    recordMaterialIssue(m1.id, bom.id, { lineKey: l.key, qty: riser24 ? 102 : l.totalQty, date, drumNo: l.key.startsWith('CAB|') && !l.key.includes('Drop') ? `DRM-${l.key.split('|')[1].slice(0, 1)}${l.key.split('|')[2]}${riser24 ? '07' : '01'}` : '' }, by)
+  })
+  recordMaterialReturn(m1.id, bom.id, { lineKey: 'CAB|Riser|24', qty: 40, date: new Date(Date.now() - 5 * 864e5).toISOString().slice(0, 10), drumNo: 'DRM-R2407' }, by)
 }
 
 // ── Excel import (F7) ────────────────────────────────────────────────────
@@ -3971,7 +4552,9 @@ function initSeed() {
   seedPassivePlant()
   seedFtthLeads()
   seedImportData()
+  seedIll()
   seedDesignVersions()
+  seedBom()
 }
 
 initSeed()
