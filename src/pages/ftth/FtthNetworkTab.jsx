@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import PassivePlantPanel from './FtthPassiveTab'
+import FtthTraceTab from './FtthTraceTab'
 import { ChevronRight, ChevronDown, Plus, Search, AlertTriangle, Server } from 'lucide-react'
 import Button from '../../components/ui/Button'
 import Badge from '../../components/ui/Badge'
@@ -8,7 +9,7 @@ import Modal from '../../components/ui/Modal'
 import { FormField, Input, Select, Textarea } from '../../components/ui/FormInputs'
 import {
   subscribeFtth, getTowers, getTower, getNetworkTree, getPonSummaries, getFats, getFat, getFreeS1Outputs, describePonPort,
-  saveS1, changeS1Ratio, connectFat, S1_RATIOS, SPLITTER_TYPES, S1_LOCATION_KINDS,
+  getOltOptics, saveOltOptics, saveS1, changeS1Ratio, connectFat, S1_RATIOS, SPLITTER_TYPES, S1_LOCATION_KINDS,
 } from '../../data/ftthStore'
 import { getCurrentUser } from '../../data/sessionStore'
 import { useMicroPermission } from '../../data/rolesStore'
@@ -272,18 +273,21 @@ function TreeTab({ project, canDesign }) {
 
 // ── OLT & PON ────────────────────────────────────────────────────────────
 
-function OltTab({ project }) {
+function OltTab({ project, canDesign }) {
+  const [err, setErr] = useState('')
+  const saveOptics = (id, patch) => { try { setErr(''); saveOltOptics(id, patch, getCurrentUser()?.name ?? 'System') } catch (e) { setErr(e.message) } }
   const sums = getPonSummaries(project.id)
   const oltIds = [...new Set(sums.map(s => s.oltId))]
   const olts = hierarchyStore.getOLTs().filter(o => oltIds.includes(o.id))
   const th = 'px-4 py-2.5 text-left text-xs font-semibold text-gray-500 uppercase tracking-wide whitespace-nowrap'
   return (
     <div className="space-y-6">
+      {err && <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{err}</div>}
       <div className="rounded-xl border border-surface-border overflow-hidden bg-white">
         <table className="w-full text-sm">
-          <thead><tr className="bg-gray-50/60 border-b border-surface-border">{['OLT', 'Type', 'Slots', 'PON ports', 'In use', 'Free'].map(h => <th key={h} className={th}>{h}</th>)}</tr></thead>
+          <thead><tr className="bg-gray-50/60 border-b border-surface-border">{['OLT', 'Type', 'Optics class', 'Tx dBm', 'Slots', 'PON ports', 'In use', 'Free'].map(h => <th key={h} className={th}>{h}</th>)}</tr></thead>
           <tbody className="divide-y divide-surface-border">
-            {olts.length === 0 && <tr><td colSpan={6} className="px-4 py-8 text-center text-sm text-gray-400">No OLT is linked to this project's hierarchy site.</td></tr>}
+            {olts.length === 0 && <tr><td colSpan={8} className="px-4 py-8 text-center text-sm text-gray-400">No OLT is linked to this project's hierarchy site.</td></tr>}
             {olts.map(o => {
               const mine = sums.filter(s => s.oltId === o.id)
               const inUse = mine.filter(s => s.status !== 'Free').length
@@ -291,6 +295,16 @@ function OltTab({ project }) {
                 <tr key={o.id}>
                   <td className="px-4 py-2.5 font-medium text-gray-800">{o.name}</td>
                   <td className="px-4 py-2.5 text-gray-600">{o.type}</td>
+                  <td className="px-4 py-2.5">
+                    {canDesign
+                      ? <select value={getOltOptics(o.id).opticsClass} onChange={e => saveOptics(o.id, { opticsClass: e.target.value })} className="border border-surface-border rounded px-1.5 py-1 text-xs">{getOltOptics(o.id).classes.map(c => <option key={c}>{c}</option>)}</select>
+                      : getOltOptics(o.id).opticsClass}
+                  </td>
+                  <td className="px-4 py-2.5">
+                    {canDesign
+                      ? <input type="number" step="0.1" defaultValue={getOltOptics(o.id).txDbm} key={getOltOptics(o.id).txDbm} onBlur={e => saveOptics(o.id, { txDbm: e.target.value })} className="border border-surface-border rounded px-1.5 py-1 text-xs w-20" />
+                      : getOltOptics(o.id).txDbm}
+                  </td>
                   <td className="px-4 py-2.5 text-gray-600">1</td>
                   <td className="px-4 py-2.5 text-gray-600">{mine.length}</td>
                   <td className="px-4 py-2.5 text-gray-600">{inUse}</td>
@@ -330,19 +344,20 @@ function OltTab({ project }) {
 export default function FtthNetworkTab({ project }) {
   const canDesign = useMicroPermission('FTTH', 'design')
   const [params] = useSearchParams()
-  const [sub, setSub] = useState(params.get('sub') === 'passive' ? 'passive' : 'tree')
+  const [sub, setSub] = useState(['passive', 'trace', 'olt'].includes(params.get('sub')) ? params.get('sub') : 'tree')
   const [, tick] = useState(0)
   useEffect(() => subscribeFtth(() => tick(n => n + 1)), [])
   return (
     <div className="p-6 space-y-5">
       <div className="flex gap-1 border-b border-surface-border">
-        {[['tree', 'Tree'], ['olt', 'OLT & PON'], ['passive', 'Passive plant']].map(([k, l]) => (
+        {[['tree', 'Tree'], ['olt', 'OLT & PON'], ['passive', 'Passive plant'], ['trace', 'Trace & budget']].map(([k, l]) => (
           <button key={k} onClick={() => setSub(k)}
             className={`px-4 py-2 text-sm font-medium -mb-px border-b-2 ${sub === k ? 'border-brand-blue text-brand-blue' : 'border-transparent text-gray-500 hover:text-gray-700'}`}>{l}</button>
         ))}
       </div>
       {sub === 'tree' && <TreeTab project={project} canDesign={canDesign} />}
-      {sub === 'olt' && <OltTab project={project} />}
+      {sub === 'olt' && <OltTab project={project} canDesign={canDesign} />}
+      {sub === 'trace' && <FtthTraceTab project={project} />}
       {sub === 'passive' && <PassivePlantPanel project={project} canDesign={canDesign} />}
     </div>
   )

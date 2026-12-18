@@ -61,13 +61,18 @@ export const FTTH_SETTINGS = {
   fatWarnPct: 80,
   ductWarnPct: 40,
   ductBlockPct: 60,
-  marginDb: 3,
-  rxThresholdDbm: -27,
-  splitterLossDb: { '1:2': 3.7, '1:4': 7.5, '1:8': 10.5, '1:16': 13.5, '1:32': 17.5, '1:64': 20.5 },
-  fibreLossDbPerKm: 0.40,
-  connectorLossDb: 0.5,
-  spliceLossDb: 0.1,
-  classBudgetDb: { 'B+': 28, 'C+': 32, N1: 29, N2: 31 },
+  power: {
+    splitterLossDb: { '1:2': 3.7, '1:4': 7.3, '1:8': 10.5, '1:16': 13.7, '1:32': 17.1 },
+    fibreDbPerKm1310: 0.40,
+    fibreDbPerKm1490: 0.30,
+    connectorLossDb: 0.5,
+    spliceLossDb: 0.1,
+    marginDb: 3,
+    classBudgetDb: { 'B+': 28, 'C+': 32, N1: 29, N2: 31 },
+    rxWarnDbm: -27,
+    rxFaultDbm: -28,
+    defaultTxDbm: 3.0,
+  },
 }
 
 // ── Helpers ──────────────────────────────────────────────────────────────
@@ -146,8 +151,11 @@ export function getFtthSettings() { return _settings }
 export function saveFtthSettings(patch) {
   _settings = {
     ..._settings, ...patch,
-    splitterLossDb: { ..._settings.splitterLossDb, ...(patch.splitterLossDb ?? {}) },
-    classBudgetDb: { ..._settings.classBudgetDb, ...(patch.classBudgetDb ?? {}) },
+    power: {
+      ..._settings.power, ...(patch.power ?? {}),
+      splitterLossDb: { ..._settings.power.splitterLossDb, ...(patch.power?.splitterLossDb ?? {}) },
+      classBudgetDb: { ..._settings.power.classBudgetDb, ...(patch.power?.classBudgetDb ?? {}) },
+    },
   }
   notify()
   audit({ action: 'Edit', module: 'FTTH', details: `Updated FTTH settings (${Object.keys(patch).join(', ') || 'no changes'})` })
@@ -1440,13 +1448,16 @@ export function getCustomerNetworkPath(customerFtth) {
   const site = project?.hierarchySiteId ? hierarchyStore.getSites().find(s => s.id === project.hierarchySiteId) : null
   const warnPct = _settings.fatWarnPct
   const base = `/ftth/projects/${project?.id}`
+  const s2x = getSplitter(fat.s2SplitterId)
+  const s1x = s2x?.parentSplitterId ? getSplitter(s2x.parentSplitterId) : null
+  const trace = traceFat(fat.id, { port })
 
   // Rx: this port's own activation reading, else the FAT's latest reading.
   const rx = port.lastRxDbm ?? lastReading?.dbm ?? null
   let rxStatus = 'ok'
   if (rx == null) rxStatus = 'warn'
-  else if (rx < -28) rxStatus = 'fault'
-  else if (rx < -27) rxStatus = 'warn'
+  else if (rx < _settings.power.rxFaultDbm) rxStatus = 'fault'
+  else if (rx < _settings.power.rxWarnDbm) rxStatus = 'warn'
 
   const dropOver = isDropOverLimit(port)
   let fatStatus = 'ok'
@@ -1470,15 +1481,19 @@ export function getCustomerNetworkPath(customerFtth) {
       sub: `${fat.code} · ${fat.splitterRatio} · ${usage.used}/${usage.capacity} used · port ${port.portNo} (${port.state}) · ${lastReading ? `${(Math.round(lastReading.dbm * 10) / 10).toFixed(1).replace('-', '−')} dBm on ${lastReading.at.slice(0, 10)}` : 'no power reading'} · label ${fat.labelVerified ? 'verified' : 'not verified'}`,
       status: fatStatus, link: `${base}/fats-ports?fat=${fat.id}`,
     },
+    {
+      type: 's2', title: s2x ? `S2 · ${s2x.code}` : 'S2 missing',
+      sub: s2x ? `inside FAT ${fat.shortLabel} · ${s2x.ratio} · port ${pad2(port.portNo)}` : 'No S2 splitter', status: s2x ? 'ok' : 'warn', link: null,
+    },
     ...passiveHops(fat, base),
     {
       type: 'shaft', title: `Shaft ${shaft?.code ?? '—'}`,
       sub: `${shaft?.type ?? ''} · Tower ${tower?.code ?? ''}`.trim(), status: 'ok', link: `${base}/tower-grid`,
     },
     {
-      type: 'pon', title: `Splitter ${fat.splitterRatio} (${fat.splitterStage})`,
-      sub: `${fat.linkedS1Label || 'S1 not labelled'} · ${pon ? `${pon.label} ${pon.used}/${pon.cap} (${pon.pct}%)` : 'PON not linked'}`,
-      status: !pon ? 'warn' : pon.pct >= warnPct ? 'warn' : 'ok', link: null,
+      type: 's1', title: s1x ? `S1 · ${s1x.code}` : 'S1 not connected',
+      sub: `${s1x ? `${s1x.ratio} · out ${pad2(s2x.parentOutput)} · ` : ''}${pon ? `${pon.label} ${pon.used}/${pon.cap} (${pon.pct}%)` : 'PON not linked'}`,
+      status: !pon ? 'warn' : pon.pct >= warnPct ? 'warn' : 'ok', link: `${base}/network`,
     },
     {
       type: 'olt', title: olt ? olt.name : 'OLT not linked',
@@ -1490,12 +1505,19 @@ export function getCustomerNetworkPath(customerFtth) {
       link: site ? `/network/hierarchy/sites/${site.id}` : null,
     },
   ]
+  const LOSS_KEY = { premises: 'ONT', drop: 'Drop', fat: 'FAT', s2: 'S2', riser: 'Riser', fms: 'FMS', feeder: 'Feeder', odf: 'ODF', s1: 'S1', olt: 'OLT' }
+  hops.forEach(h => {
+    const th = trace?.hops.find(x => x.type === LOSS_KEY[h.type])
+    if (th) h.lossDb = th.lossDb
+  })
   return {
     hops, health: worst(hops.map(h => h.status)),
-    port, fat, unit, tower, project,
+    port, fat, unit, tower, project, trace,
     summary: {
       project: project ? `${project.code} · ${project.name}` : '—',
       unit: unit?.code ?? '—', fatPort: `${fat.shortLabel} · P${pad2(port.portNo)}`, pon: pon?.label ?? 'PON not linked',
+      budget: trace ? `${trace.budget.result} · margin ${trace.budget.marginDb.toFixed(1)} dB` : '—',
+      rx: trace ? `${trace.measuredRxDbm != null ? trace.measuredRxDbm.toFixed(1) : '—'} measured / ${trace.expectedRxDbm.toFixed(1)} expected dBm` : '—',
     },
   }
 }
@@ -2060,7 +2082,6 @@ export function markCoreFaulty(coreId, reason, by = 'System') {
   if (!String(reason ?? '').trim()) throw new Error('A reason is required to mark a core faulty.')
   if (core.state === 'Faulty') throw new Error('The core is already Faulty.')
   setCore({ ...core, state: 'Faulty', faultReason: String(reason).trim() })
-  _frames = _frames.map(f => (f.ports.some(p => p.coreId === coreId) ? { ...f, ports: f.ports.map(p => (p.coreId === coreId ? { ...p, state: 'Faulty' } : p)) } : f))
   const cable = getCable(core.cableId)
   setCable({ ...cable, history: [...cable.history, hist(by, 'Faulty', `core ${core.no}: ${String(reason).trim()}`)] })
   notify()
@@ -2377,9 +2398,9 @@ function seedPassivePlant() {
       const rr = rcables.find(r => r.floors.includes(mountCode))
       const rcore = getCores(rr.cable.id)[rr.next - 1]
       rr.next += 1
-      if (s1) wirePort(getFrame(odf.id), n, getCore(fcore.id), { s1Id: s1.id, output }, by)
+      if (!s1) { n -= 1; rr.next -= 1; return } // unparented FAT: no feeder / riser core reaches it (chain broken)
+      wirePort(getFrame(odf.id), n, getCore(fcore.id), { s1Id: s1.id, output }, by)
       wirePort(getFrame(fms.id), n, getCore(fcore.id), { riserCoreId: rcore.id }, by)
-      if (!s1) setCore({ ...getCore(fcore.id), state: 'Used' })
       setCore({ ...getCore(rcore.id), bEnd: { kind: 'FAT', refId: fat.id, portNo: null }, state: 'Used' })
       _cables = _cables.map(c => {
         if (c.id !== rr.cable.id) return c
@@ -2394,14 +2415,173 @@ function seedPassivePlant() {
     { code: 'RSR-H1-S1-01', shaft: 'S1', fiber: 12, len: 42, floors: ['01', '02', '03', '04', '05'] },
     { code: 'RSR-H1-S2-01', shaft: 'S2', fiber: 12, len: 42, floors: ['06', '07', '08', '09', '10'] },
   ])
-  // Warnings to show: 1 faulty feeder core (carrying F07), 2 dark riser spares, an 85%-full duct.
-  const f7 = getCores(a.fdr.id)[6]
-  setCore({ ...getCore(f7.id), state: 'Faulty', faultReason: 'High loss on OTDR trace' })
-  _frames = _frames.map(f => (f.ports.some(p => p.coreId === f7.id) ? { ...f, ports: f.ports.map(p => (p.coreId === f7.id ? { ...p, state: 'Faulty' } : p)) } : f))
+  // Warnings to show: 1 faulty SPARE riser core (no live signal), 2 dark riser spares, an 85%-full duct.
+  const spare = getCores(a.rcables[0].cable.id)[11]
+  setCore({ ...getCore(spare.id), state: 'Faulty', faultReason: 'Cracked fibre found at splice tray (spare)' })
+  // Fail demo: H1-F10 has no S1 parent and no riser tap, and is still Planned.
+  _fats = _fats.map(f => (f.shortLabel === 'H1-F10-S2-01' ? { ...f, status: 'Planned' } : f))
+  const oltSeed = hierarchyStore.getOLTs().find(o => o.name === 'OLT-MUM0001-01')
+  if (oltSeed) _oltOptics = { ..._oltOptics, [oltSeed.id]: { opticsClass: 'C+', txDbm: 3.0 } }
+  // Marginal demo: an extra patch panel + 4 joints on the H1-F05 riser run.
+  const h5 = _fats.find(f => f.shortLabel === 'H1-F05-S1-01')
+  if (h5) _fats = _fats.map(f => (f.id === h5.id ? { ...f, extraJoints: { connectors: 6, splices: 4 } } : f))
   getCores(a.rcables[0].cable.id).slice(-2).forEach(c => setCore({ ...c, state: 'Dark' }))
   const busy = shaftDuct(A, 'S1').duct
   _ducts = _ducts.map(d => (d.id === busy.id ? { ...d, legacyCables: 16, capacityCables: 20 } : d))
   _cables = _cables.map(c => (c.code === 'RSR-A-S1-01' ? { ...c, ductId: busy.id } : c))
+}
+
+// ── End-to-end trace + optical power budget (P2-3) ───────────────────────
+// Pure functions over the tree (P2-1) and passive plant (P2-2).
+
+let _oltOptics = {}
+const oltFamily = t => (/xgs/i.test(t ?? '') ? 'XGS' : 'GPON')
+const OPTICS_CLASSES = { GPON: ['B+', 'C+'], XGS: ['N1', 'N2'] }
+
+export function getOltOptics(oltId) {
+  const olt = hierarchyStore.getOLTs().find(o => o.id === oltId)
+  const family = oltFamily(olt?.type)
+  const o = _oltOptics[oltId] ?? {}
+  return { opticsClass: o.opticsClass ?? (family === 'XGS' ? 'N1' : 'B+'), txDbm: o.txDbm ?? _settings.power.defaultTxDbm, family, classes: OPTICS_CLASSES[family] }
+}
+
+export function saveOltOptics(oltId, { opticsClass, txDbm }, by = 'System') {
+  const olt = hierarchyStore.getOLTs().find(o => o.id === oltId)
+  if (!olt) throw new Error('OLT not found.')
+  const cur = getOltOptics(oltId)
+  const cls = opticsClass ?? cur.opticsClass
+  if (!cur.classes.includes(cls)) throw new Error(`${olt.type} OLTs use ${cur.classes.join(' or ')} optics.`)
+  const tx = txDbm === '' || txDbm == null ? cur.txDbm : Number(txDbm)
+  if (Number.isNaN(tx) || tx < -5 || tx > 10) throw new Error('Tx power must be between −5 and +10 dBm.')
+  _oltOptics = { ..._oltOptics, [oltId]: { opticsClass: cls, txDbm: Math.round(tx * 10) / 10 } }
+  notify()
+  audit({ action: 'Edit', module: 'FTTH', details: `OLT ${olt.name} optics class ${cls}, Tx ${tx} dBm by ${by}` })
+  return getOltOptics(oltId)
+}
+
+const r2 = v => Math.round(v * 100) / 100
+
+export function traceFat(fatId, { port = null } = {}) {
+  expireReservations()
+  const fat = getFat(fatId)
+  if (!fat) return null
+  const P = _settings.power
+  const base = `/ftth/projects/${fat.projectId}`
+  const perKm = Math.max(P.fibreDbPerKm1310, P.fibreDbPerKm1490)
+  const missing = []
+  const hop = (type, code, detail, o = {}) => ({ type, code, detail, counts: { connectors: 0, splices: 0 }, fibreKm: 0, splitDb: 0, status: 'ok', link: null, ...o })
+  const extra = (h, j) => { if (j) { h.counts.connectors += j.connectors ?? 0; h.counts.splices += j.splices ?? 0 } return h }
+  const s2 = getSplitter(fat.s2SplitterId)
+  const s1 = s2?.parentSplitterId ? getSplitter(s2.parentSplitterId) : null
+  const ponPort = s1 ? hierarchyStore.getPONPorts().find(p => p.id === s1.inputPonPortId) : null
+  const olt = ponPort ? hierarchyStore.getOLTs().find(o => o.id === ponPort.oltId) : null
+  const optics = olt ? getOltOptics(olt.id) : { opticsClass: 'B+', txDbm: P.defaultTxDbm }
+  const H = {}
+
+  if (!s1) missing.push(`${fat.shortLabel} is not connected to an S1 splitter.`)
+  else {
+    const load = ponLoad(s1.inputPonPortId)
+    H.OLT = hop('OLT', olt?.name ?? 'OLT', `${olt?.type ?? ''} · class ${optics.opticsClass} · Tx ${optics.txDbm >= 0 ? '+' : '−'}${Math.abs(optics.txDbm).toFixed(1)} dBm`)
+    H.PON = hop('PON', `PON ${pad2(ponPort?.portNumber ?? 0)}`, load ? `${load.used}/${load.cap} used (${load.pct}%)` : '', { status: load && load.used >= load.cap ? 'fault' : load && load.pct >= _settings.fatWarnPct ? 'warn' : 'ok' })
+    H.S1 = hop('S1', s1.code, `${s1.ratio} · out ${pad2(s2.parentOutput)}`, { splitDb: P.splitterLossDb[s1.ratio] ?? 0, counts: { connectors: 0, splices: 1 }, link: `${base}/network` })
+  }
+
+  const riser = _cables.find(c => c.type === 'Riser' && c.tapPoints.some(t => t.fatId === fatId && t.coreIds.length))
+  const rcore = riser ? getCore(riser.tapPoints.find(t => t.fatId === fatId).coreIds[0]) : null
+  let fms = null, fport = null, fcore = null, fcable = null, odf = null, oport = null
+  if (!riser) missing.push(`No riser core reaches FAT ${fat.shortLabel}.`)
+  else {
+    fms = rcore.aEnd?.kind === 'Frame' ? getFrame(rcore.aEnd.refId) : null
+    if (!fms) missing.push(`Riser core ${pad2(rcore.no)} of ${riser.code} is not connected to an FMS port.`)
+    else {
+      fport = fms.ports.find(p => p.no === rcore.aEnd.portNo)
+      fcore = fport?.coreId ? getCore(fport.coreId) : null
+      if (!fcore) missing.push(`${fms.code} ${framePortLabel(fms, rcore.aEnd.portNo)} has no feeder core.`)
+      else {
+        fcable = getCable(fcore.cableId)
+        odf = fcore.aEnd?.kind === 'Frame' ? getFrame(fcore.aEnd.refId) : null
+        if (!odf) missing.push(`Feeder core ${pad2(fcore.no)} of ${fcable.code} is not connected to an ODF port.`)
+        else {
+          oport = odf.ports.find(p => p.no === fcore.aEnd.portNo)
+          if (oport?.patchTo?.kind !== 'S1') missing.push(`${odf.code} ${framePortLabel(odf, fcore.aEnd.portNo)} is not patched to an S1 output.`)
+          else if (s1 && (oport.patchTo.refId !== s1.id || oport.patchTo.output !== s2.parentOutput)) missing.push(`${odf.code} ${framePortLabel(odf, fcore.aEnd.portNo)} is patched to a different S1 output than the one feeding ${fat.shortLabel}.`)
+        }
+      }
+    }
+  }
+  const coreStatus = c => (c?.state === 'Faulty' ? 'fault' : 'ok')
+  const link = (panel, id) => `${base}/network?sub=passive&panel=${panel}&${panel === 'cables' ? 'cable' : 'frame'}=${id}`
+  if (odf) H.ODF = hop('ODF', odf.code, `${framePortLabel(odf, fcore.aEnd.portNo)} · patch`, { counts: { connectors: 1, splices: 0 }, status: oport?.state === 'Faulty' ? 'fault' : 'ok', link: link('frames', odf.id) })
+  if (fcable) H.Feeder = extra(hop('Feeder', fcable.code, `${fcable.fiberCount}F · core ${pad2(fcore.no)} (${fcore.colour}) · ${fcable.lengthM ?? 0} m${fcore.state === 'Faulty' ? ' · FAULTY CORE' : ''}`, { fibreKm: (fcable.lengthM ?? 0) / 1000, status: coreStatus(fcore), link: link('cables', fcable.id) }), fcable.extraJoints)
+  if (fms) H.FMS = hop('FMS', fms.code, `${framePortLabel(fms, rcore.aEnd.portNo)} · splice`, { counts: { connectors: 1, splices: 1 }, status: fport?.state === 'Faulty' ? 'fault' : 'ok', link: link('frames', fms.id) })
+  if (riser) H.Riser = extra(hop('Riser', riser.code, `${riser.fiberCount}F · tube ${rcore.tube} · core ${pad2(rcore.no)} (${rcore.colour}) · ${riser.lengthM ?? 0} m${rcore.state === 'Faulty' ? ' · FAULTY CORE' : ''}`, { fibreKm: (riser.lengthM ?? 0) / 1000, status: coreStatus(rcore), link: link('cables', riser.id) }), riser.extraJoints)
+  H.FAT = extra(hop('FAT', fat.shortLabel, `${fat.code} · input connector · ${fat.status}`, { counts: { connectors: 1, splices: 0 }, status: fat.status === 'Faulty' ? 'fault' : fat.status === 'Planned' ? 'warn' : 'ok', link: `${base}/fats-ports?fat=${fat.id}` }), fat.extraJoints)
+  if (s2) H.S2 = hop('S2', s2.code, `inside FAT ${fat.shortLabel} · ${s2.ratio} · port ${port ? pad2(port.portNo) : '—'}`, { splitDb: P.splitterLossDb[s2.ratio] ?? 0, counts: { connectors: 0, splices: 1 } })
+  else missing.push(`${fat.shortLabel} has no S2 splitter.`)
+  const unit = getUnit(port?.unitId)
+  const dropM = port?.dropLengthM ?? unit?.estDropLengthM ?? _settings.maxDropLengthM
+  const dropKnown = port?.dropLengthM != null || unit?.estDropLengthM != null
+  H.Drop = hop('Drop', 'Drop cable', `${dropM} m${dropKnown ? '' : ' (design worst case)'}`, { fibreKm: dropM / 1000, status: dropM > _settings.maxDropLengthM ? 'warn' : 'ok' })
+  const measured = port ? (port.lastRxDbm != null ? { dbm: port.lastRxDbm, at: 'ONT' } : null)
+    : fat.powerReadings.length ? { dbm: fat.powerReadings[fat.powerReadings.length - 1].dbm, at: 'FAT' } : null
+  const rxS = measured?.at === 'ONT' ? (measured.dbm < P.rxFaultDbm ? 'fault' : measured.dbm < P.rxWarnDbm ? 'warn' : 'ok') : 'ok'
+  H.ONT = hop('ONT', port?.ontSerial || 'ONT', port ? `Rx ${measured ? `${measured.dbm.toFixed(1)} dBm` : 'no reading'}` : 'design', { counts: { connectors: 1, splices: 0 }, status: rxS })
+
+  const order = ['OLT', 'PON', 'S1', 'ODF', 'Feeder', 'FMS', 'Riser', 'FAT', 'S2', 'Drop', 'ONT']
+  const hops = order.filter(t => H[t]).map((t, i) => {
+    const h = H[t]
+    const lossDb = r2(h.fibreKm * perKm + h.splitDb + h.counts.connectors * P.connectorLossDb + h.counts.splices * P.spliceLossDb)
+    const { fibreKm, splitDb, ...rest } = h
+    return { seq: i + 1, ...rest, lossDb, fibreKm }
+  })
+  const sum = f => hops.reduce((s, h) => s + f(h), 0)
+  const fibreKm = sum(h => h.fibreKm)
+  const totals = {
+    fibreKm: r2(fibreKm), fibreLossDb: r2(fibreKm * perKm), splitterLossDb: r2(sum(h => (h.type === 'S1' ? P.splitterLossDb[s1?.ratio] ?? 0 : h.type === 'S2' ? P.splitterLossDb[s2?.ratio] ?? 0 : 0))),
+    connectorLossDb: r2(sum(h => h.counts.connectors) * P.connectorLossDb), spliceLossDb: r2(sum(h => h.counts.splices) * P.spliceLossDb),
+  }
+  totals.totalLossDb = r2(totals.fibreLossDb + totals.splitterLossDb + totals.connectorLossDb + totals.spliceLossDb)
+  const budgetDb = P.classBudgetDb[optics.opticsClass] ?? 0
+  const marginDb = r2(budgetDb - totals.totalLossDb)
+  const required = P.marginDb
+  const result = missing.length || marginDb < 0 ? 'Fail' : marginDb < required ? 'Marginal' : 'Pass'
+  const expectedRxDbm = r2(optics.txDbm - totals.totalLossDb)
+  const toFat = sum(h => (h.seq <= (hops.find(x => x.type === 'S2')?.seq ?? hops.find(x => x.type === 'FAT').seq) ? h.lossDb : 0))
+  const expectedAtFatDbm = r2(optics.txDbm - toFat)
+  const expectedAt = measured?.at === 'FAT' ? expectedAtFatDbm : expectedRxDbm
+  const deltaDb = measured ? r2(measured.dbm - expectedAt) : null
+  const reasons = []
+  if (missing.length) reasons.push('The chain is broken — a core, port or splitter link is missing.')
+  if (marginDb < 0) reasons.push(`Loss ${totals.totalLossDb.toFixed(1)} dB exceeds the ${optics.opticsClass} budget of ${budgetDb} dB.`)
+  else if (!missing.length && marginDb < required) reasons.push(`Margin ${marginDb.toFixed(1)} dB is below the required ${required} dB.`)
+  if (deltaDb != null && deltaDb < -3) reasons.push(`Measured Rx is ${Math.abs(deltaDb).toFixed(1)} dB worse than design — check connectors / bends.`)
+  return {
+    ok: missing.length === 0, fatId, hops, missing, reasons, totals,
+    budget: { class: optics.opticsClass, budgetDb, marginDb, requiredMarginDb: required, result },
+    txDbm: optics.txDbm, expectedRxDbm, expectedAtFatDbm, measuredRxDbm: measured?.dbm ?? null, measuredAt: measured?.at ?? null, deltaDb,
+  }
+}
+
+export function traceCustomer(customerFtth) {
+  const port = customerFtth?.portId ? _fatPorts.find(p => p.id === customerFtth.portId) : null
+  return port ? traceFat(port.fatId, { port }) : null
+}
+
+export function getFatBudget(fatId) {
+  const t = traceFat(fatId)
+  return t ? { totalLossDb: t.totals.totalLossDb, marginDb: t.budget.marginDb, result: t.budget.result, expectedRxDbm: t.expectedAtFatDbm, measuredRxDbm: t.measuredRxDbm, missing: t.missing } : null
+}
+
+export function traceAllFats(projectId) {
+  return getFats(projectId).filter(f => f.status !== 'Retired').map(fat => ({ fat, trace: traceFat(fat.id) }))
+}
+
+export function getBudgetSummary(projectId) {
+  const rows = traceAllFats(projectId)
+  const counts = { Pass: 0, Marginal: 0, Fail: 0 }
+  rows.forEach(r => { counts[r.trace.budget.result] += 1 })
+  const worst = [...rows].sort((a, b) => (a.trace.missing.length ? -1e9 : a.trace.budget.marginDb) - (b.trace.missing.length ? -1e9 : b.trace.budget.marginDb)).slice(0, 3)
+  return { total: rows.length, counts, worst }
 }
 
 // ── Excel import (F7) ────────────────────────────────────────────────────

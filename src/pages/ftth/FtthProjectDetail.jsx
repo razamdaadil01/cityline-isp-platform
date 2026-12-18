@@ -7,7 +7,7 @@ import Modal from '../../components/ui/Modal'
 import { FormField, Textarea } from '../../components/ui/FormInputs'
 import {
   getFtthProject, subscribeFtth, setLifecycleStage, getCityName, LIFECYCLE_STAGES,
-  getProjectCapacity, getProjectFatSummary, getDataQuality, getPonSummaries, getPassiveSummary,
+  getProjectCapacity, getProjectFatSummary, getDataQuality, getPonSummaries, getPassiveSummary, getBudgetSummary,
 } from '../../data/ftthStore'
 import { getSiteProject } from '../../data/projectStore'
 import { getPOP } from '../../data/popStore'
@@ -18,6 +18,7 @@ import FtthTowersTab from './FtthTowersTab'
 import FtthFatsTab from './FtthFatsTab'
 import FtthTowerGridTab from './FtthTowerGridTab'
 import FtthNetworkTab from './FtthNetworkTab'
+import FtthPowerSettingsCard from './FtthPowerSettingsCard'
 import { buildGridModel } from './towerGridModel'
 import { STAGE_BADGE, SERVICES_BADGE, formatDate, formatDateTime } from './ftthShared'
 
@@ -123,6 +124,7 @@ export default function FtthProjectDetail() {
   const canView = useMicroPermission('FTTH', 'viewProjects')
   const canEdit = useMicroPermission('FTTH', 'editProject')
   const canImport = useMicroPermission('FTTH', 'importData')
+  const canDesign = useMicroPermission('FTTH', 'design')
 
   const [, forceRerender] = useState(0)
   useEffect(() => subscribeFtth(() => forceRerender(n => n + 1)), [])
@@ -162,6 +164,7 @@ export default function FtthProjectDetail() {
   const fatSum = getProjectFatSummary(project.id)
   const quality = getDataQuality(project.id)
   const passive = getPassiveSummary(project.id)
+  const budget = getBudgetSummary(project.id)
   const busiestPons = getPonSummaries(project.id).filter(p => p.s1).sort((a, b) => b.pct - a.pct).slice(0, 3)
   const gridModel = buildGridModel(project.id)
   const area = project.areaRef ?? {}
@@ -299,6 +302,20 @@ export default function FtthProjectDetail() {
                   <div className="px-5 py-2.5"><Link to={`/ftth/projects/${project.id}/network?sub=passive`} className="text-xs text-brand-blue hover:underline">Open Passive plant →</Link></div>
                 </div>
               </div>
+              <div>
+                <h3 className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">Power budget</h3>
+                <div className="rounded-lg border border-surface-border divide-y divide-surface-border">
+                  <InfoRow label="Pass / Marginal / Fail"><span><span className="text-green-700">{budget.counts.Pass}</span> / <span className="text-orange-600">{budget.counts.Marginal}</span> / <span className="text-red-600 font-medium">{budget.counts.Fail}</span></span></InfoRow>
+                  {budget.worst.filter(w => w.trace.budget.result !== 'Pass').map(w => (
+                    <div key={w.fat.id} className="px-5 py-2 text-xs flex justify-between gap-2">
+                      <Link to={`/ftth/projects/${project.id}/network?sub=trace&fat=${w.fat.id}`} className="text-brand-blue hover:underline">{w.fat.shortLabel}</Link>
+                      <span className="text-gray-500 text-right">{w.trace.missing[0] ?? `${w.trace.budget.marginDb.toFixed(1)} dB margin`} · {w.trace.budget.result}</span>
+                    </div>
+                  ))}
+                  <div className="px-5 py-2.5"><Link to={`/ftth/projects/${project.id}/network?sub=trace`} className="text-xs text-brand-blue hover:underline">Open Trace &amp; budget →</Link></div>
+                </div>
+              </div>
+              <FtthPowerSettingsCard canDesign={canDesign} />
               <div>
                 <h3 className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">Data quality</h3>
                 <div className="rounded-lg border border-surface-border divide-y divide-surface-border">
